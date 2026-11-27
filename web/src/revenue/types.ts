@@ -52,6 +52,8 @@ export interface RevenueRow {
   /** Explicit Google Orders API provenance, never an assumed commission. */
   proceedsSource?: "google-orders";
   proceedsFetchedAt?: string;
+  /** Google's own buyer-to-merchant rate from a settlement line (buyer currency per merchant KRW). */
+  storeRate?: { currency: string; rate: number };
   units: number;
   basis: Basis;
   // Store deductions are not the business's Korean output VAT.

@@ -30,6 +30,7 @@ import {
   taxWorksheet,
 } from "../revenue/model";
 import { fetchMissingRevenueRates, fetchMonthRatesKrw, mergeFetchedRevenueRates } from "../revenue/fxRates";
+import { clearResolvedFxLogs } from "../revenue/staleFx";
 import {
   preferNewer,
   pullRevenueSnapshot,
@@ -335,6 +336,12 @@ function RevenueWorkspace({ owner, shared, onSharedRefresh }: { owner: string; s
       return { ...d, apps, rows: filled };
     }, { touch: false });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot remap Apple SKU → app id + Google fee
+  }, [owner, demo]);
+  useEffect(() => {
+    if (demo || readOnly) return;
+    // An FX warning from an earlier sync is stale once every rate it reported is present.
+    store.update((d) => clearResolvedFxLogs(d), { touch: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot cleanup per owner
   }, [owner, demo]);
   useEffect(() => {
     if (!canRefresh) return;

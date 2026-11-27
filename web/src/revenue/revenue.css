@@ -3555,5 +3555,13 @@
 .rd-sale-records dd { margin:4px 0 0; font-size:16px; font-weight:600; font-variant-numeric:tabular-nums; }
 @media (max-width:480px) { .rd-sale-details { padding:12px; } .rd-sale-records > li { padding:12px; } .rd-sale-records dd { font-size:14px; } }
 
+/* Estimate-only months: a range instead of one guess (works on light and dark themes). */
+.rd-estimate-range { list-style:none; margin:12px 0 0; padding:0; display:grid; gap:8px; }
+.rd-estimate-range li { display:grid; gap:2px; padding:10px 12px; border-radius:12px; background:color-mix(in srgb, currentColor 6%, transparent); }
+.rd-estimate-range li > span { font-size:13px; opacity:0.75; }
+.rd-estimate-range strong { font-size:17px; font-weight:700; font-variant-numeric:tabular-nums; }
+.rd-estimate-range small { font-size:12px; opacity:0.7; }
+.rd-estimate-gap { margin:8px 0 0; font-size:13px; line-height:1.5; opacity:0.75; }
+
 .rev-friendly .rev-updated-at { margin:-8px 0 24px; color:#555; font-size:12px; line-height:1.5; }
 .dark .rev-friendly .rev-updated-at { color:#b5b5b5; }
