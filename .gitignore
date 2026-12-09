@@ -15,3 +15,7 @@ migration-export/
 .revenue-cache/
 node_modules/
 .vercel/
+
+# Cloudflare Workers (wrangler)
+.wrangler/
+.dev.vars

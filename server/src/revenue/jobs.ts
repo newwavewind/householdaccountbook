@@ -186,6 +186,11 @@ const supabaseStore: JobStore = {
   },
 }
 
+/** The job now runs in another isolate (Cloudflare Durable Object); read it from Supabase, not a stale copy. */
+export function forgetMemoryJob(id: string) {
+  memory.delete(id)
+}
+
 export function getJobStore(auth?: RevenueAuth): JobStore {
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || ''
   if (url.startsWith('http') && (process.env.VERCEL || process.env.REVENUE_JOB_BACKEND === 'supabase' || (auth?.mode === 'user' && auth.sharedOwnerId))) {

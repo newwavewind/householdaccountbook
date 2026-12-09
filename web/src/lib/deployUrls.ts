@@ -1,5 +1,5 @@
-/** Vercel Production 고정 도메인 (북마크·문서·Supabase Redirect 등록용) */
-export const VERCEL_PRODUCTION_ORIGIN = 'https://web-coral-eta-s5q4upi7il.vercel.app'
+/** 운영 고정 도메인 (Cloudflare Worker · 북마크·문서·Supabase Redirect 등록용) */
+export const VERCEL_PRODUCTION_ORIGIN = 'https://mj.bomgichul.com'
 
 export const VERCEL_PRODUCTION_AUTH_CALLBACK = `${VERCEL_PRODUCTION_ORIGIN}/auth/callback`
 

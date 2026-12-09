@@ -11,7 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawn } from 'node:child_process'
 import { authenticateRevenueRequest, type RevenueAuth } from './revenue/auth.js'
-import { getJobStore, persistJobProgress, type RevenueJob } from './revenue/jobs.js'
+import { forgetMemoryJob, getJobStore, persistJobProgress, type RevenueJob } from './revenue/jobs.js'
 import { envPem, googleServiceAccount, isCloudRuntime } from './revenue/credentials.js'
 import { calendarDailyReportDates, appleMonthlyRetentionFrom, collectApplePeriods, currentMonth, partitionMissingReportMonths, revenueHistoryFrom, syncMonths } from './revenue/reportPolicy.js'
 import { collectGoogleInstalls } from './revenue/googleInstalls.js'
@@ -68,7 +68,10 @@ function runNodeScript(scriptPath: string): Promise<{ ok: boolean; saved?: numbe
   })
 }
 
-const moduleDir = dirname(fileURLToPath(import.meta.url))
+function resolveModuleDir(): string {
+  try { return dirname(fileURLToPath(import.meta.url)) } catch { return '/bundle/server/dist' }
+}
+const moduleDir = resolveModuleDir()
 // src/ → repo root is ../.. ; dist/ → repo root is ../..
 const root = resolve(moduleDir, '../..')
 const startedAt = Date.now()
@@ -88,10 +91,15 @@ for (const key of [
   }
 }
 const tokenFile = cloudFs ? '/tmp/revenue-local-token' : resolve(root, '.revenue-local-token')
-if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' })
-const localToken = readFileSync(tokenFile, 'utf8').trim()
+// Lazy: Cloudflare Workers forbid random values and file I/O in global scope.
+let localTokenValue: string | null = null
+function localToken(): string {
+  if (localTokenValue) return localTokenValue
+  if (!existsSync(tokenFile)) writeFileSync(tokenFile, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' })
+  localTokenValue = readFileSync(tokenFile, 'utf8').trim()
+  return localTokenValue
+}
 const cacheDir = cloudFs ? '/tmp/revenue-cache' : resolve(root, '.revenue-cache')
-mkdirSync(cacheDir, { recursive: true, mode: 0o700 })
 const configFile = resolve(cacheDir, 'settings.json')
 type Settings = { vendor: string; bucket: string; packages: string[] }
 function settings(): Settings {
@@ -117,6 +125,7 @@ function connectionStatus() {
   }
 }
 function saveSettings(next: Settings) {
+  mkdirSync(cacheDir, { recursive: true, mode: 0o700 })
   writeFileSync(configFile, JSON.stringify(next), { mode: 0o600 })
 }
 /** Play 재무 버킷·패키지, Apple 판매자 번호를 가능한 범위에서 자동 찾는다. */
@@ -407,6 +416,8 @@ const googleImportDir = resolve(cacheDir, 'imports/google')
 function loadGoogleBundledReports(job: Job, months: string[]) {
   const candidates = [
     (process.env.GOOGLE_PLAY_REPORT_BUNDLE || '').trim(),
+    // Cloudflare Worker: server/data/google-report-bundle.json is bundled as text (no includeFiles there).
+    String((globalThis as Record<string, unknown>).__REVENUE_REPORT_BUNDLE__ || '').trim(),
     resolve(root, '.revenue-cache/google-report-bundle.json'),
     resolve(root, 'server/data/google-report-bundle.json'),
     resolve(moduleDir, '../data/google-report-bundle.json'),
@@ -513,13 +524,51 @@ async function run(job: Job, months: string[], dailyMonth?: string) {
   const cached = job.documents.filter(document => document.source === 'cache').length
   job.progress = `${months[0]}~${months[months.length - 1]} (${months.length}개월) · 스토어 보고서 ${live}개${cached ? ` · 저장본 ${cached}개` : ''}${job.errors.length ? ` · 확인할 항목 ${job.errors.length}개` : ' · 동기화 완료'}`
 }
+export type RevenueSyncTask = { job: Job; auth: RevenueAuth; months: string[]; dailyMonth?: string }
+/** Body of one sync. Vercel runs it in waitUntil; the Cloudflare Worker runs it in a Durable Object alarm. */
+export async function executeSyncJob({ job, auth, months, dailyMonth }: RevenueSyncTask): Promise<void> {
+  const store = getJobStore(auth)
+  try {
+    const s = settings()
+    if (!s.vendor || !s.bucket || !s.packages.length) {
+      job.progress = '연결 정보 자동 감지 중…'
+      await persistJobProgress(job, auth)
+      try {
+        const discovered = await discoverConnections()
+        job.errors.push(...discovered.notes.filter(n => /실패|찾지|입력|후보|판매자/.test(n)))
+      } catch (e) {
+        job.errors.push(message(e))
+      }
+    }
+    const progressTimer = setInterval(() => { void persistJobProgress(job, auth) }, 4000)
+    try {
+      await run(job, months, dailyMonth)
+    } finally {
+      clearInterval(progressTimer)
+    }
+  } catch (e) {
+    job.errors.push(message(e))
+    job.state = 'done'
+    job.progress = '확인할 항목이 있습니다.'
+  }
+  if (job.sharedOwnerId) {
+    try { job.refreshProof = signRefreshResult(job) }
+    catch (e) { job.errors.push(message(e)); job.refreshProof = undefined }
+  }
+  await store.set(job, auth)
+}
+type SyncScheduler = (task: RevenueSyncTask) => Promise<void>
+let syncScheduler: SyncScheduler | null = null
+/** Hosts without a long-lived waitUntil (Cloudflare Workers) hand the job to durable background work. */
+export function setRevenueSyncScheduler(next: SyncScheduler | null) { syncScheduler = next }
 const app = express()
 app.disable('x-powered-by')
 app.use(async (req, res, next) => {
   res.set('Cache-Control', 'no-store')
   const origin = req.headers.origin
-  const allowed = (process.env.REVENUE_ALLOWED_ORIGINS || 'http://127.0.0.1:5174,http://localhost:5174,http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4180,http://localhost:4180,https://householdaccountbook.vercel.app,https://newwavewind.github.io').split(',').map(s => s.trim()).filter(Boolean)
-  const originAllowed = !origin || allowed.includes('*') || allowed.includes(origin) || /\.vercel\.app$/i.test(origin || '')
+  const allowed = (process.env.REVENUE_ALLOWED_ORIGINS || 'http://127.0.0.1:5174,http://localhost:5174,http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:4180,http://localhost:4180,https://householdaccountbook.vercel.app,https://mj.bomgichul.com,https://newwavewind.github.io').split(',').map(s => s.trim()).filter(Boolean)
+  const sameOrigin = Boolean(origin && req.headers.host && origin === `https://${req.headers.host}`)
+  const originAllowed = !origin || sameOrigin || allowed.includes('*') || allowed.includes(origin) || /\.vercel\.app$/i.test(origin || '')
   if (origin && originAllowed) {
     res.set('Access-Control-Allow-Origin', origin)
     res.set('Access-Control-Allow-Credentials', 'true')
@@ -534,7 +583,7 @@ app.use(async (req, res, next) => {
   if (origin && !originAllowed) {
     return res.status(403).json({ error: '허용되지 않은 요청입니다.' })
   }
-  const authResult = await authenticateRevenueRequest(req, localToken)
+  const authResult = await authenticateRevenueRequest(req, localToken())
   if (!authResult.ok) return res.status(authResult.status).json({ error: authResult.error })
   ;(req as express.Request & { revenueAuth?: RevenueAuth }).revenueAuth = authResult.auth
   next()
@@ -589,36 +638,20 @@ app.post('/api/app-revenue/sync', async (req, res) => {
     sharedOwnerId: auth.mode === 'user' ? auth.sharedOwnerId : undefined,
   }
   await store.set(job, auth)
-  const work = (async () => {
+  const task: RevenueSyncTask = { job, auth, months, dailyMonth }
+  if (syncScheduler) {
     try {
-      const s = settings()
-      if (!s.vendor || !s.bucket || !s.packages.length) {
-        job.progress = '연결 정보 자동 감지 중…'
-        await persistJobProgress(job, auth)
-        try {
-          const discovered = await discoverConnections()
-          job.errors.push(...discovered.notes.filter(n => /실패|찾지|입력|후보|판매자/.test(n)))
-        } catch (e) {
-          job.errors.push(message(e))
-        }
-      }
-      const progressTimer = setInterval(() => { void persistJobProgress(job, auth) }, 4000)
-      try {
-        await run(job, months, dailyMonth)
-      } finally {
-        clearInterval(progressTimer)
-      }
+      await syncScheduler(task)
+      forgetMemoryJob(job.id)
     } catch (e) {
       job.errors.push(message(e))
       job.state = 'done'
       job.progress = '확인할 항목이 있습니다.'
+      await store.set(job, auth)
     }
-    if (job.sharedOwnerId) {
-      try { job.refreshProof = signRefreshResult(job) }
-      catch (e) { job.errors.push(message(e)); job.refreshProof = undefined }
-    }
-    await store.set(job, auth)
-  })()
+    return res.json({ id: job.id, range: { from: months[0], to: months[months.length - 1], months: months.length } })
+  }
+  const work = executeSyncJob(task)
   try {
     const { waitUntil } = await import('@vercel/functions')
     waitUntil(work)

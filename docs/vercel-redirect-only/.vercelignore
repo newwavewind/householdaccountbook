@@ -1,0 +1,9 @@
+# 넘겨주기 전용 배포에서는 서버 함수(api/)와 앱 소스를 올리지 않는다. 저장소 뿌리에 vercel.json 과 함께 둔다.
+api
+server
+web
+worker
+scripts
+supabase
+가계부앱
+node_modules

@@ -1,0 +1,13 @@
+{
+  "framework": null,
+  "installCommand": "echo skip-install",
+  "buildCommand": "mkdir -p redirect-only && echo '<!doctype html><meta http-equiv=refresh content=\"0;url=https://mj.bomgichul.com/\">' > redirect-only/index.html",
+  "outputDirectory": "redirect-only",
+  "redirects": [
+    {
+      "source": "/:path*",
+      "destination": "https://mj.bomgichul.com/:path*",
+      "permanent": false
+    }
+  ]
+}

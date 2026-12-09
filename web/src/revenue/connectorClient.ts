@@ -8,16 +8,16 @@ async function accessToken(): Promise<string | null> {
   return data.session?.access_token || null
 }
 
-/** Production uses same-origin Vercel API; GitHub Pages points at Vercel. */
+/** Production uses the same-origin API; GitHub Pages points at the main site (mj.bomgichul.com). */
 export function revenueApiBase(): string {
   const configured = import.meta.env.VITE_REVENUE_API_BASE
   if (typeof configured === 'string' && configured.trim()) {
     return configured.replace(/\/$/, '')
   }
-  // Pages(/householdaccountbook/) has no serverless API — use Vercel backend.
+  // Pages(/householdaccountbook/) has no serverless API — use the main site's API.
   const base = import.meta.env.BASE_URL || '/'
   if (base !== '/' && typeof window !== 'undefined') {
-    return 'https://householdaccountbook.vercel.app/api/app-revenue'
+    return 'https://mj.bomgichul.com/api/app-revenue'
   }
   return '/api/app-revenue'
 }

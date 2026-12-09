@@ -1,0 +1,37 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // MJ가계부 — Vercel 프로젝트 householdaccountbook 을 옮긴 Worker. 절차서: docs/CUTOVER_CF.md
+  "name": "householdaccountbook",
+  "account_id": "e7b931c592951041321be705f8dc4b54",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  // body-parser(express 4) 가 쓰는 iconv-lite 0.4 는 브라우저 필드 때문에 Worker 묶음에서 깨진다. 0.6.3 으로 바꿔 묶는다.
+  "alias": { "iconv-lite": "./node_modules/iconv-lite-workers/lib/index.js" },
+  "preview_urls": false,
+  // 빌드는 Vercel 과 같다(vercel.json build.env 네 개 포함). VITE_SUPABASE_URL·VITE_SUPABASE_ANON_KEY 는 빌드 환경변수로 준다.
+  "build": {
+    "command": "npm run build:revenue --prefix server && VITE_BASE_PATH=/ VITE_LEDGER_BACKEND=supabase VITE_COMMUNITY_BACKEND=supabase VITE_REVENUE_CLOUD=true npm run build --prefix web"
+  },
+  "assets": {
+    "directory": "web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    // Vercel 처럼 /index.html 을 / 로 넘기지 않고 그대로 준다
+    "html_handling": "none",
+    "run_worker_first": ["/api/*", "/api"]
+  },
+  // Vercel maxDuration 300 에 맞춤. 동기화 본 작업은 Durable Object 알람(벽시계 15분)에서 돈다.
+  "limits": { "cpu_ms": 300000 },
+  "durable_objects": {
+    "bindings": [{ "name": "REVENUE_JOBS", "class_name": "RevenueSyncJob" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RevenueSyncJob"] }],
+  // 비밀 값은 wrangler secret 으로 넣는다(이름은 Vercel 과 같음). 여기에는 Cloudflare 전용 스위치만 둔다.
+  "vars": {
+    "REVENUE_JOB_BACKEND": "supabase",
+    "REVENUE_EXPORT_ONLY": "1"
+  },
+  "observability": { "enabled": true }
+}
