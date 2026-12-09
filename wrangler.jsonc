@@ -7,6 +7,7 @@
   "compatibility_date": "2025-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": true,
+  "routes": [{ "pattern": "mj.bomgichul.com/*", "zone_name": "bomgichul.com" }],
   // body-parser(express 4) 가 쓰는 iconv-lite 0.4 는 브라우저 필드 때문에 Worker 묶음에서 깨진다. 0.6.3 으로 바꿔 묶는다.
   "alias": { "iconv-lite": "./node_modules/iconv-lite-workers/lib/index.js" },
   "preview_urls": false,
