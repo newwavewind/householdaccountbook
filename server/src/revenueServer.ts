@@ -202,6 +202,8 @@ async function request(url: string, token: string, init: RequestInit = {}) {
     const hostname = new URL(url).hostname
     const payload: unknown = hostname === 'playdeveloperreporting.googleapis.com' && response.status === 403
       ? await response.json().catch(() => null) : null
+    // 읽지 않은 본문은 연결을 붙잡는다. Workers 는 동시 연결이 6개라, 404 가 쌓이면 다음 요청이 줄을 서다 시간 초과로 끝난다(12-11).
+    if (!response.bodyUsed) await response.body?.cancel().catch(() => {})
     throw new ProviderError(response.status, hostname.includes('apple') ? 'Apple 요청 실패' : 'Google 요청 실패', reportingApiErrorHint(hostname, response.status, payload))
   }
   const size = Number(response.headers.get('content-length') || '0')
@@ -220,7 +222,7 @@ async function googleToken(scopes: string[]) {
   if (!key) throw new Error('Google 서비스 계정 설정이 없습니다.')
   const assertion = jwt.sign({ scope: scopes.join(' ') }, key.private_key, { algorithm: 'RS256', issuer: key.client_email, audience: 'https://oauth2.googleapis.com/token', expiresIn: '50m' })
   const res = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion }), signal: AbortSignal.timeout(25000) })
-  if (!res.ok) throw new ProviderError(res.status, 'Google 인증 실패')
+  if (!res.ok) { await res.body?.cancel().catch(() => {}); throw new ProviderError(res.status, 'Google 인증 실패') }
   return (await res.json() as { access_token: string }).access_token
 }
 type App = RevenueJob['apps'][number]

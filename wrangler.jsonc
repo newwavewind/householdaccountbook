@@ -5,7 +5,8 @@
   "account_id": "e7b931c592951041321be705f8dc4b54",
   "main": "worker/index.ts",
   "compatibility_date": "2025-11-01",
-  "compatibility_flags": ["nodejs_compat"],
+  // fetch_redirect_error: 스토어 요청이 redirect:'error' 를 쓴다. 이 플래그 없이는 Workers 가 요청을 거절해 12-09 이후 동기화가 「보고서 0개」로 끝났다(12-11).
+  "compatibility_flags": ["nodejs_compat", "fetch_redirect_error"],
   "workers_dev": true,
   "routes": [{ "pattern": "mj.bomgichul.com/*", "zone_name": "bomgichul.com" }],
   // body-parser(express 4) 가 쓰는 iconv-lite 0.4 는 브라우저 필드 때문에 Worker 묶음에서 깨진다. 0.6.3 으로 바꿔 묶는다.
