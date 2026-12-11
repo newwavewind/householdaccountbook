@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
@@ -6,11 +6,9 @@ import { CommunityNicknameField } from '../components/community/CommunityNicknam
 import { PostVisibilityPicker } from '../components/community/PostVisibilityPicker'
 import { useCommunityAuth } from '../community/CommunityAuthContext'
 import { getGuestNickname, setGuestNickname } from '../community/communityGuest'
-import { useCommunityPost } from '../community/useCommunityPosts'
-import { resolveCommunityRepository } from '../community/repository'
-import { readMockSession } from '../community/mockSessionStorage'
+import { useCommunityPost, useCommunityRepository } from '../community/useCommunityPosts'
 import { CommunityRichTextEditor } from '../components/community/CommunityRichTextEditor'
-import { postBodyToPlainText } from '../lib/communityPostHtml'
+import { postBodyHasContent, sanitizeCommunityPostHtml } from '../lib/communityPostHtml'
 import { gradeLabel } from '../community/communityGrades'
 import type { PostVisibility } from '../community/types'
 
@@ -23,11 +21,7 @@ export default function CommunityPostEditorPage({
   const auth = useCommunityAuth()
   const nav = useNavigate()
   const { post, busy } = useCommunityPost(mode === 'edit' ? id : undefined)
-  const repo = useMemo(
-    () => resolveCommunityRepository(readMockSession()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [auth.user?.id, auth.role],
-  )
+  const repo = useCommunityRepository()
 
   const isGuest = !auth.user
   const [nickname, setNickname] = useState(() =>
@@ -35,7 +29,7 @@ export default function CommunityPostEditorPage({
   )
   const [title, setTitle] = useState('')
   const [body, setBody] = useState('')
-  const [visibility, setVisibility] = useState<PostVisibility>('public')
+  const [visibilityChoice, setVisibility] = useState<PostVisibility>('public')
   const [isNotice, setIsNotice] = useState(false)
   const [saving, setSaving] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -48,21 +42,36 @@ export default function CommunityPostEditorPage({
         (post.authorId === auth.user.id || auth.role === 'admin'),
     )
 
-  useEffect(() => {
-    if (mode !== 'edit' || !post || busy) return
-    queueMicrotask(() => {
-      setTitle(post.title)
-      setBody(post.body)
-      setVisibility(post.visibility)
-      setIsNotice(Boolean(post.isNotice))
-    })
-  }, [mode, post, busy])
+  // 비로그인 글은 언제나 전체 공개
+  const visibility: PostVisibility = isGuest ? 'public' : visibilityChoice
 
+  // 수정 화면: 글을 받으면 한 번 입력 칸에 채운다
+  const [filledPostId, setFilledPostId] = useState<string | null>(null)
+  if (mode === 'edit' && post && !busy && filledPostId !== post.id) {
+    setFilledPostId(post.id)
+    setTitle(post.title)
+    setBody(post.body)
+    setVisibility(post.visibility)
+    setIsNotice(Boolean(post.isNotice))
+  }
+
+  // 저장하지 않은 글이 있으면 창 닫기·새로고침 전에 묻는다
+  const savedRef = useRef(false)
+  const dirty =
+    !saving &&
+    (mode === 'new'
+      ? Boolean(title.trim() || postBodyHasContent(body))
+      : Boolean(post && filledPostId === post.id && (title !== post.title || body !== post.body)))
   useEffect(() => {
-    if (isGuest && visibility !== 'public') {
-      setVisibility('public')
+    if (!dirty) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (savedRef.current) return
+      e.preventDefault()
+      e.returnValue = ''
     }
-  }, [isGuest, visibility])
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [dirty])
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
@@ -70,7 +79,7 @@ export default function CommunityPostEditorPage({
       setErr('제목\uc744 \uc785\ub825\ud558\uc138\uc694.')
       return
     }
-    if (!postBodyToPlainText(body)) {
+    if (!postBodyHasContent(body)) {
       setErr('\ub0b4\uc6a9\uc744 \uc785\ub825\ud558\uc138\uc694.')
       return
     }
@@ -89,25 +98,28 @@ export default function CommunityPostEditorPage({
 
     setSaving(true)
     setErr(null)
+    const safeBody = sanitizeCommunityPostHtml(body.trim())
     void (async () => {
       try {
         if (mode === 'new') {
           const row = await repo.createPost({
             title,
-            body: body.trim(),
+            body: safeBody,
             authorId: auth.user?.id ?? null,
             authorDisplayName: displayName,
             visibility: isGuest ? 'public' : visibility,
             isNotice: auth.canWriteNotice ? isNotice : false,
           })
+          savedRef.current = true
           nav(`/community/${row.id}`, { replace: true })
         } else if (id) {
           await repo.updatePost(id, {
             title,
-            body: body.trim(),
+            body: safeBody,
             visibility: isGuest ? undefined : visibility,
             isNotice: auth.canWriteNotice ? isNotice : undefined,
           })
+          savedRef.current = true
           nav(`/community/${id}`, { replace: true })
         }
       } catch (m) {
@@ -213,7 +225,16 @@ export default function CommunityPostEditorPage({
               <Button type="submit" variant="primary" disabled={saving}>
                 {saving ? '\uc800\uc7a5 \uc911\u2026' : '\uc800\uc7a5'}
               </Button>
-              <Button type="button" variant="outlined" disabled={saving} onClick={() => nav(-1)}>
+              <Button
+                type="button"
+                variant="outlined"
+                disabled={saving}
+                onClick={() => {
+                  if (dirty && !window.confirm('작성 중인 내용이 사라집니다. 나갈까요?')) return
+                  if (window.history.length > 1) nav(-1)
+                  else nav('/community')
+                }}
+              >
                 취소
               </Button>
             </div>

@@ -6,42 +6,38 @@ import {
   saveStickyNotes,
   type CalendarStickyNote,
 } from './calendarStickyNotesStorage'
+import { listAdapter } from './diarySyncMerge'
+import type { DiarySyncConfig } from './diarySyncController'
 import { useHouseholdJsonPayloadSync } from '../hooks/useHouseholdJsonPayloadSync'
 
 export type StickerCloudStatus = 'off' | 'loading' | 'ready' | 'error'
 
-function mergeStickyLists(a: CalendarStickyNote[], b: CalendarStickyNote[]): CalendarStickyNote[] {
-  const map = new Map<string, CalendarStickyNote>()
-  for (const n of a) map.set(n.id, n)
-  for (const n of b) {
-    const p = map.get(n.id)
-    if (!p || n.updatedAt >= p.updatedAt) map.set(n.id, n)
+export function parseStickerRemotePayload(raw: unknown): CalendarStickyNote[] {
+  if (raw == null) return []
+  if (Array.isArray(raw)) return parseStickyNotesPayload(raw)
+  if (typeof raw === 'object') {
+    const o = raw as Record<string, unknown>
+    if (Array.isArray(o.notes)) return parseStickyNotesPayload(o.notes)
   }
-  return [...map.values()].sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))
+  return parseStickyNotesPayload(raw)
 }
 
-const stickerSyncOpts = {
-  table: 'household_calendar_stickers' as const,
+export const stickerSyncConfig: DiarySyncConfig<CalendarStickyNote[], CalendarStickyNote> = {
+  table: 'household_calendar_stickers',
   channelPrefix: 'calendar-stickers',
   storageKey: CALENDAR_STICKY_NOTES_KEY,
   loadLocal: loadStickyNotes,
   saveLocal: saveStickyNotes,
-  parseRemotePayload: (raw: unknown) => {
-    if (raw == null) return []
-    if (Array.isArray(raw)) return parseStickyNotesPayload(raw)
-    if (typeof raw === 'object' && !Array.isArray(raw)) {
-      const o = raw as Record<string, unknown>
-      if (Array.isArray(o.notes)) return parseStickyNotesPayload(o.notes)
-    }
-    return parseStickyNotesPayload(raw)
-  },
+  parseRemotePayload: parseStickerRemotePayload,
   toRemotePayload: (notes: CalendarStickyNote[]) => notes,
-  merge: mergeStickyLists,
-  isEmpty: (notes: CalendarStickyNote[]) => notes.length === 0,
+  adapter: listAdapter<CalendarStickyNote>(
+    (item) => parseStickyNotesPayload([item])[0] ?? item,
+  ),
+  empty: () => [],
 }
 
 export function useHouseholdCalendarStickers() {
-  const sync = useHouseholdJsonPayloadSync(stickerSyncOpts)
+  const sync = useHouseholdJsonPayloadSync(stickerSyncConfig)
 
   return useMemo(
     () => ({

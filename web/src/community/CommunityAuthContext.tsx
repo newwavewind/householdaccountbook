@@ -11,7 +11,11 @@ import { clearLocalAppDataOnLogout } from '../lib/clearLocalAppData'
 import { communityBackendMode } from '../lib/communityBackend'
 import { getCommunitySupabase } from '../lib/communitySupabaseClient'
 import { probeGoogleOAuth, supabaseAuthV1CallbackUrl } from '../lib/supabaseOAuthProbe'
-import { oauthCallbackFullUrl } from '../lib/appUrls'
+import {
+  appPublicUrl,
+  oauthCallbackFullUrl,
+  rememberAuthReturnPath,
+} from '../lib/appUrls'
 import {
   isValidNickname,
   nicknameValidationMessage,
@@ -36,7 +40,8 @@ type CommunityAuthState = {
   needsNicknameSetup: boolean
   setNickname: (raw: string) => Promise<void>
   demoSignIn: (asAdmin: boolean) => void
-  signInWithGoogle: () => Promise<void>
+  /** returnTo: 로그인 뒤 돌아갈 앱 안 경로(예: `/calendar`) */
+  signInWithGoogle: (returnTo?: string) => Promise<void>
   signOut: () => Promise<void>
 }
 
@@ -79,6 +84,20 @@ function initialMockRole(): ProfileRole {
 function hasNicknameValue(name: string | null | undefined): boolean {
   return Boolean(name && normalizeNickname(name).length >= 2)
 }
+
+function sameUser(a: CommunityUser | null, b: CommunityUser | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    a.id === b.id &&
+    a.email === b.email &&
+    a.displayName === b.displayName &&
+    a.avatarUrl === b.avatarUrl &&
+    a.communityGrade === b.communityGrade
+  )
+}
+
+type LoadedProfile = { role: ProfileRole; grade: number; nickname: string | null }
 
 export function CommunityAuthProvider({ children }: { children: ReactNode }) {
   const mode = communityBackendMode()
@@ -168,78 +187,106 @@ export function CommunityAuthProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    const loadProfile = async (uid: string) => {
+    let disposed = false
+    let seq = 0
+    let currentUserId: string | null = null
+    let lastProfile: { uid: string; profile: LoadedProfile } | null = null
+
+    const loadProfile = async (uid: string): Promise<LoadedProfile | null> => {
       const { data, error } = await client
         .from('profiles')
         .select('role, community_grade, nickname')
         .eq('id', uid)
         .maybeSingle()
-      if (error) {
-        setRole('user')
-        setCommunityGrade(0)
-        return { grade: 0, nickname: null as string | null }
-      }
-      const grade = data?.community_grade ?? 0
-      setRole(data?.role === 'admin' ? 'admin' : 'user')
-      setCommunityGrade(grade)
+      if (error) return null
       const nick =
         typeof data?.nickname === 'string' && data.nickname.trim()
           ? normalizeNickname(data.nickname)
           : null
-      return { grade, nickname: nick }
+      return {
+        role: data?.role === 'admin' ? 'admin' : 'user',
+        grade: data?.community_grade ?? 0,
+        nickname: nick,
+      }
     }
 
-    const applySession = async () => {
-      const { data: { session } } = await client.auth.getSession()
-      if (!session?.user) {
-        setUser(null)
-        setRole('user')
-        setCommunityGrade(0)
-        setNeedsNicknameSetup(false)
-        setLoading(false)
+    const clearUser = () => {
+      currentUserId = null
+      lastProfile = null
+      setUser(null)
+      setRole('user')
+      setCommunityGrade(0)
+      setNeedsNicknameSetup(false)
+      setLoading(false)
+    }
+
+    /**
+     * 세션 → 화면 상태. 요청이 겹치면 마지막 것만 반영한다
+     * (12-11: 로그아웃 직후 늦게 끝난 프로필 요청이 사용자를 되살릴 수 있었다).
+     */
+    const applySessionUser = async (
+      u: { id: string; email?: string | null; user_metadata?: Record<string, unknown> } | null,
+    ) => {
+      const my = ++seq
+      if (!u) {
+        clearUser()
         return
       }
-      const u = session.user
-      const prof = await loadProfile(u.id)
+      let prof = await loadProfile(u.id)
+      if (disposed || my !== seq) return
+      if (prof) lastProfile = { uid: u.id, profile: prof }
+      else if (lastProfile && lastProfile.uid === u.id) {
+        // 프로필 요청만 잠깐 실패했으면 앞서 받은 값을 그대로 쓴다(닉네임 화면으로 잘못 보내지 않게)
+        prof = lastProfile.profile
+      }
+      currentUserId = u.id
+      const role: ProfileRole = prof?.role ?? 'user'
+      const grade = prof?.grade ?? 0
       const nick = prof?.nickname ?? null
-      setNeedsNicknameSetup(!nick)
-      setUser({
+      setRole(role)
+      setCommunityGrade(grade)
+      setNeedsNicknameSetup(prof ? !nick : false)
+      const next: CommunityUser = {
         id: u.id,
         email: u.email ?? '',
         displayName: nick ?? '익명',
         avatarUrl: u.user_metadata?.avatar_url as string | undefined,
-        communityGrade: prof?.grade ?? 0,
-      })
+        communityGrade: grade,
+      }
+      setUser((prev) => (sameUser(prev, next) ? prev : next))
       setLoading(false)
     }
 
-    void applySession()
+    void client.auth
+      .getSession()
+      .then(({ data: { session } }) => applySessionUser(session?.user ?? null))
+      .catch(() => {
+        if (!disposed) setLoading(false)
+      })
 
-    const { data: sub } = client.auth.onAuthStateChange((_evt, session) => {
-      void (async () => {
-        if (!session?.user) {
-          setUser(null)
-          setRole('user')
-          setCommunityGrade(0)
-          setNeedsNicknameSetup(false)
-          setLoading(false)
+    const { data: sub } = client.auth.onAuthStateChange((evt, session) => {
+      // 콜백 안에서 바로 Supabase 를 다시 부르면 인증 잠금과 엉킬 수 있어 다음 차례로 미룬다(공식 안내).
+      setTimeout(() => {
+        if (disposed) return
+        const u = session?.user ?? null
+        // 토큰만 새로 받은 경우(한 시간마다)는 프로필을 다시 읽지 않고 화면도 그대로 둔다
+        // (예전에는 그때마다 사용자 객체가 바뀌어 커뮤니티 목록 등을 다시 불러왔다)
+        if (
+          (evt === 'TOKEN_REFRESHED' || evt === 'INITIAL_SESSION') &&
+          u &&
+          u.id === currentUserId
+        ) {
           return
         }
-        const u = session.user
-        const prof = await loadProfile(u.id)
-        const nick = prof?.nickname ?? null
-        setNeedsNicknameSetup(!nick)
-        setUser({
-          id: u.id,
-          email: u.email ?? '',
-          displayName: nick ?? '익명',
-          avatarUrl: u.user_metadata?.avatar_url as string | undefined,
-          communityGrade: prof?.grade ?? 0,
+        void applySessionUser(u).catch(() => {
+          if (!disposed) setLoading(false)
         })
-        setLoading(false)
-      })()
+      }, 0)
     })
-    return () => sub.subscription.unsubscribe()
+    return () => {
+      disposed = true
+      sub.subscription.unsubscribe()
+    }
   }, [mode])
 
   const setNickname = useCallback(
@@ -354,9 +401,9 @@ export function CommunityAuthProvider({ children }: { children: ReactNode }) {
     [mode, syncMockFromStorage],
   )
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (returnTo?: string) => {
     if (mode === 'mock' || mode === 'prisma') {
-      window.location.assign(`${window.location.origin}/auth/setup`)
+      window.location.assign(appPublicUrl('auth/setup'))
       return
     }
     const client = getCommunitySupabase()
@@ -389,6 +436,7 @@ export function CommunityAuthProvider({ children }: { children: ReactNode }) {
       window.alert(`Google 로그인을 시작할 수 없습니다.\n\n${probe.detail}`)
       return
     }
+    rememberAuthReturnPath(returnTo)
     const redirectTo = oauthCallbackFullUrl()
     const { error } = await client.auth.signInWithOAuth({
       provider: 'google',
@@ -412,7 +460,11 @@ export function CommunityAuthProvider({ children }: { children: ReactNode }) {
       return
     }
     const client = getCommunitySupabase()
-    if (client) await client.auth.signOut()
+    if (client) {
+      // 서버에 못 닿으면(오프라인 등) supabase-js 는 세션을 지우지 않는다 → 이 기기에서만이라도 로그아웃
+      const { error } = await client.auth.signOut().catch((e: unknown) => ({ error: e }))
+      if (error) await client.auth.signOut({ scope: 'local' }).catch(() => {})
+    }
     clearLocalAppDataOnLogout()
     window.location.reload()
   }, [mode, syncMockFromStorage])

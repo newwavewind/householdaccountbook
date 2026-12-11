@@ -1,4 +1,4 @@
-import { summarize, validDate } from "./model";
+import { localDate, summarize, validDate } from "./model";
 import type { Platform, RevenueData } from "./types";
 
 export type PayoutCalendarEvent = {
@@ -68,7 +68,9 @@ export function buildPayoutCalendar(data: RevenueData, from: string, to: string)
 }
 
 export function upcomingInDays(events: PayoutCalendarEvent[], days = 14) {
-  const start = new Date().toISOString().slice(0, 10);
-  const end = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+  // Local calendar dates; a UTC date is still yesterday before 9 a.m. in Korea.
+  const now = Date.now();
+  const start = localDate(new Date(now));
+  const end = localDate(new Date(now + days * 86400000));
   return events.filter((e) => e.date >= start && e.date <= end);
 }

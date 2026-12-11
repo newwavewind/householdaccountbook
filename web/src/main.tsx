@@ -4,7 +4,7 @@ import { AppErrorBoundary } from './components/AppErrorBoundary'
 import { routerBasename } from './lib/appUrls'
 import { registerAppServiceWorker } from './pwa/registerServiceWorker'
 import { MemoDefaultsProvider } from './memo/MemoDefaultsContext'
-import { ThemeProvider } from './theme/ThemeContext'
+import { ThemeProvider } from './theme/ThemeProvider'
 import './index.css'
 import App from './App.tsx'
 

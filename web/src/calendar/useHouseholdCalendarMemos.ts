@@ -6,27 +6,30 @@ import {
   saveCalendarMemos,
   type CalendarDayMemo,
 } from './calendarMemoStorage'
-import { mergeMemoMaps } from './calendarMemoMerge'
+import { recordAdapter } from './diarySyncMerge'
+import type { DiarySyncConfig } from './diarySyncController'
 import { useHouseholdJsonPayloadSync } from '../hooks/useHouseholdJsonPayloadSync'
 
 export type CalendarCloudStatus = 'off' | 'loading' | 'ready' | 'error'
 
 type MemoMap = Record<string, CalendarDayMemo>
 
-const memoSyncOpts = {
-  table: 'household_calendar_memos' as const,
+export const memoSyncConfig: DiarySyncConfig<MemoMap, CalendarDayMemo> = {
+  table: 'household_calendar_memos',
   channelPrefix: 'calendar-memos',
   storageKey: CALENDAR_MEMO_STORAGE_KEY,
   loadLocal: loadCalendarMemos,
   saveLocal: saveCalendarMemos,
   parseRemotePayload: (raw: unknown) => parseMemoMapPayload(raw),
   toRemotePayload: (v: MemoMap) => v,
-  merge: mergeMemoMaps,
-  isEmpty: (v: MemoMap) => Object.keys(v).length === 0,
+  adapter: recordAdapter<CalendarDayMemo>(
+    (item, key) => parseMemoMapPayload({ [key]: item })[key] ?? item,
+  ),
+  empty: () => ({}),
 }
 
 export function useHouseholdCalendarMemos() {
-  const sync = useHouseholdJsonPayloadSync(memoSyncOpts)
+  const sync = useHouseholdJsonPayloadSync(memoSyncConfig)
 
   return useMemo(
     () => ({

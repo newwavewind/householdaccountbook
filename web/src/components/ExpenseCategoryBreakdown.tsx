@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from 'react'
+﻿import { useMemo, useState } from 'react'
 import { CategoryLabel } from './CategoryLabel'
 import { EXPENSE_CATEGORIES } from '../constants/categories'
 import { cardBrandLabel } from '../constants/cardBrands'
@@ -34,11 +34,14 @@ export interface ExpenseCategoryBreakdownProps {
   /** 이번 달 지출 거래만 */
   expenses: Transaction[]
   fmtKrw: Intl.NumberFormat
+  /** 화면에 쓰는 기간 이름 (예: 「5월」). 기본값 「이번 달」 */
+  periodLabel?: string
 }
 
 export function ExpenseCategoryBreakdown({
   expenses,
   fmtKrw,
+  periodLabel = '이번 달',
 }: ExpenseCategoryBreakdownProps) {
   const { totals, totalSum, orderedKeys, keyIndex } = useMemo(() => {
     const totals = new Map<string, number>()
@@ -61,13 +64,10 @@ export function ExpenseCategoryBreakdown({
     [orderedKeys, totals],
   )
 
-  const [selected, setSelected] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (selected && !visibleKeys.includes(selected)) {
-      setSelected(null)
-    }
-  }, [selected, visibleKeys])
+  const [selectedRaw, setSelected] = useState<string | null>(null)
+  /** 펼친 분류가 이 달 목록에서 사라지면 접힌 것으로 봄 */
+  const selected =
+    selectedRaw && visibleKeys.includes(selectedRaw) ? selectedRaw : null
 
   const detailsForCategory = (cat: string): Transaction[] => {
     return expenses
@@ -79,7 +79,7 @@ export function ExpenseCategoryBreakdown({
   if (expenses.length === 0) {
     return (
       <p className="mt-6 py-4 text-center text-sm text-text-soft">
-        이번 달 지출 기록이 없습니다.
+        {periodLabel} 지출 기록이 없습니다.
       </p>
     )
   }
@@ -149,7 +149,7 @@ export function ExpenseCategoryBreakdown({
                     className="border-t border-border-subtle bg-surface-raised/80 px-3 py-3"
                   >
                     <p className="text-[0.7rem] font-medium uppercase tracking-wide text-text-soft">
-                      이번 달 이 분류
+                      {periodLabel} 이 분류
                     </p>
                     <div className="mt-2 flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-text-secondary">
                       <span className="font-semibold tabular-nums text-semantic-expense">

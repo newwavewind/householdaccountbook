@@ -10,7 +10,12 @@ import {
   type CommunityPageSize,
   type CommunitySearchScope,
 } from './boardConstants'
-import { queryPostList, type PostListQueryInput } from './postListQuery'
+import {
+  buildTitleBodySearchFilter,
+  escapeIlike,
+  queryPostList,
+  type PostListQueryInput,
+} from './postListQuery'
 import { communityBackendMode, type CommunityBackendMode } from '../lib/communityBackend'
 import { getCommunitySupabase } from '../lib/communitySupabaseClient'
 import { apiFetch, getPrismaApiToken } from '../lib/prismaApi'
@@ -145,10 +150,6 @@ function listQueryFromOpts(opts: ListPostsOptions): PostListQueryInput | null {
     search: opts.search ?? '',
     searchScope: opts.searchScope ?? 'both',
   }
-}
-
-function escapeIlike(term: string): string {
-  return term.replace(/[%_\\]/g, '\\$&')
 }
 
 function mapCommentRow(row: {
@@ -389,7 +390,7 @@ class MockCommunityRepository implements CommunityRepository {
     return mockCountVotes(postId)
   }
 
-  async recordView(_postId: string): Promise<void> {}
+  async recordView(): Promise<void> {}
 }
 
 class ApiCommunityRepository implements CommunityRepository {
@@ -467,34 +468,34 @@ class ApiCommunityRepository implements CommunityRepository {
     })
   }
 
-  async listComments(_postId: string): Promise<CommunityComment[]> { return [] }
+  async listComments(): Promise<CommunityComment[]> { return [] }
   async addComment(input: { postId: string; authorId: string; authorDisplayName: string; body: string }): Promise<CommunityComment> {
     return { id: crypto.randomUUID(), postId: input.postId, authorId: input.authorId, authorDisplayName: input.authorDisplayName, body: input.body, createdAt: new Date().toISOString() }
   }
-  async deleteComment(_id: string): Promise<void> {}
-  async toggleLike(_postId: string, _userId: string): Promise<{ liked: boolean; disliked: boolean }> {
+  async deleteComment(): Promise<void> {}
+  async toggleLike(): Promise<{ liked: boolean; disliked: boolean }> {
     return { liked: false, disliked: false }
   }
 
-  async toggleDislike(_postId: string, _userId: string): Promise<{ liked: boolean; disliked: boolean }> {
+  async toggleDislike(): Promise<{ liked: boolean; disliked: boolean }> {
     return { liked: false, disliked: false }
   }
 
-  async isLiked(_postId: string, _userId: string): Promise<boolean> {
+  async isLiked(): Promise<boolean> {
     return false
   }
 
-  async isDisliked(_postId: string, _userId: string): Promise<boolean> {
+  async isDisliked(): Promise<boolean> {
     return false
   }
 
-  async getVoteCounts(_postId: string): Promise<{ likeCount: number; dislikeCount: number }> {
+  async getVoteCounts(): Promise<{ likeCount: number; dislikeCount: number }> {
     return { likeCount: 0, dislikeCount: 0 }
   }
 
-  async recordView(_postId: string): Promise<void> {}
+  async recordView(): Promise<void> {}
 
-  async setCommunityGrade(_userId: string, _grade: number): Promise<void> {
+  async setCommunityGrade(): Promise<void> {
     throw new Error('Prisma API에서는 회원 등급 변경을 지원하지 않습니다.')
   }
 }
@@ -556,7 +557,7 @@ class SupabaseCommunityRepository implements CommunityRepository {
       } else if (scope === 'content') {
         q = q.ilike('body', `%${escaped}%`)
       } else {
-        q = q.or(`title.ilike.%${escaped}%,body.ilike.%${escaped}%`)
+        q = q.or(buildTitleBodySearchFilter(search))
       }
     }
 
@@ -626,9 +627,7 @@ class SupabaseCommunityRepository implements CommunityRepository {
         visibility,
         is_notice: Boolean(input.isNotice),
       })
-      .select(
-        'id, author_id, author_display_name, title, body, hidden, visibility, created_at, updated_at',
-      )
+      .select(SupabaseCommunityRepository.POST_COLS)
       .single()
     if (error) throw new Error(translatePostError(error.message))
     return mapSupabaseRow(data as Parameters<typeof mapSupabaseRow>[0])
@@ -644,40 +643,52 @@ class SupabaseCommunityRepository implements CommunityRepository {
     }
     if (input.visibility) patch.visibility = input.visibility
     if (input.isNotice !== undefined) patch.is_notice = input.isNotice
-    const { error } = await this.client
+    const { data, error } = await this.client
       .from('posts')
       .update(patch)
       .eq('id', id)
+      .select('id')
     if (error) throw new Error(translatePostError(error.message))
+    if (!data || data.length === 0) throw new Error('글을 저장하지 못했습니다. 권한이 없거나 지워진 글입니다.')
   }
 
   async deletePost(id: string) {
-    const { error } = await this.client.from('posts').delete().eq('id', id)
+    const { data, error } = await this.client.from('posts').delete().eq('id', id).select('id')
     if (error) throw new Error(translatePostError(error.message))
+    if (!data || data.length === 0) throw new Error('글을 삭제하지 못했습니다. 권한이 없거나 이미 지워진 글입니다.')
   }
 
   async setHidden(id: string, hidden: boolean) {
-    const { error } = await this.client
+    const { data, error } = await this.client
       .from('posts')
       .update({ hidden })
       .eq('id', id)
+      .select('id')
     if (error) throw new Error(translatePostError(error.message))
+    if (!data || data.length === 0) throw new Error('바꾸지 못했습니다. 권한을 확인해 주세요.')
   }
 
   async setNotice(id: string, isNotice: boolean) {
-    const { error } = await this.client
+    const { data, error } = await this.client
       .from('posts')
       .update({ is_notice: isNotice })
       .eq('id', id)
+      .select('id')
     if (error) throw new Error(translatePostError(error.message))
+    if (!data || data.length === 0) throw new Error('바꾸지 못했습니다. 권한을 확인해 주세요.')
   }
 
   async setCommunityGrade(userId: string, grade: number): Promise<void> {
-    const { error } = await this.client
+    const { data, error } = await this.client
       .from('profiles')
       .update({ community_grade: grade })
       .eq('id', userId)
+      .select('id')
     if (error) throw new Error(error.message)
+    // RLS 로 막히거나 ID 가 틀리면 오류 없이 0줄이 바뀐다 → 성공으로 보이지 않게
+    if (!data || data.length === 0) {
+      throw new Error('해당 ID의 회원을 찾지 못했거나 바꿀 권한이 없습니다.')
+    }
   }
 
   async listComments(postId: string): Promise<CommunityComment[]> {
@@ -711,8 +722,9 @@ class SupabaseCommunityRepository implements CommunityRepository {
   }
 
   async deleteComment(id: string): Promise<void> {
-    const { error } = await this.client.from('comments').delete().eq('id', id)
+    const { data, error } = await this.client.from('comments').delete().eq('id', id).select('id')
     if (error) throw new Error(translatePostError(error.message))
+    if (!data || data.length === 0) throw new Error('댓글을 삭제하지 못했습니다. 권한을 확인해 주세요.')
   }
 
   private voterLikeQuery(postId: string, voterId: string) {
@@ -740,7 +752,13 @@ class SupabaseCommunityRepository implements CommunityRepository {
     let q = this.client.from(table).delete().eq('post_id', postId)
     if (userId) q = q.eq('user_id', userId)
     else q = q.eq('voter_key', voterKey!)
-    await q
+    const { error } = await q
+    if (error) throw new Error(translatePostError(error.message))
+  }
+
+  private async mustSucceed(p: PromiseLike<{ error: { message: string } | null }>): Promise<void> {
+    const { error } = await p
+    if (error) throw new Error(translatePostError(error.message))
   }
 
   private buildVoteInsert(postId: string, voterId: string): Record<string, string> {
@@ -750,24 +768,26 @@ class SupabaseCommunityRepository implements CommunityRepository {
   }
 
   async toggleLike(postId: string, voterId: string): Promise<{ liked: boolean; disliked: boolean }> {
-    const { data: existing } = await this.voterLikeQuery(postId, voterId).maybeSingle()
+    const { data: existing, error } = await this.voterLikeQuery(postId, voterId).maybeSingle()
+    if (error) throw new Error(translatePostError(error.message))
     if (existing) {
-      await this.client.from('likes').delete().eq('id', existing.id)
+      await this.mustSucceed(this.client.from('likes').delete().eq('id', existing.id))
       return { liked: false, disliked: await this.isDisliked(postId, voterId) }
     }
     await this.clearOppositeVote('dislikes', postId, voterId)
-    await this.client.from('likes').insert(this.buildVoteInsert(postId, voterId))
+    await this.mustSucceed(this.client.from('likes').insert(this.buildVoteInsert(postId, voterId)))
     return { liked: true, disliked: false }
   }
 
   async toggleDislike(postId: string, voterId: string): Promise<{ liked: boolean; disliked: boolean }> {
-    const { data: existing } = await this.voterDislikeQuery(postId, voterId).maybeSingle()
+    const { data: existing, error } = await this.voterDislikeQuery(postId, voterId).maybeSingle()
+    if (error) throw new Error(translatePostError(error.message))
     if (existing) {
-      await this.client.from('dislikes').delete().eq('id', existing.id)
+      await this.mustSucceed(this.client.from('dislikes').delete().eq('id', existing.id))
       return { liked: await this.isLiked(postId, voterId), disliked: false }
     }
     await this.clearOppositeVote('likes', postId, voterId)
-    await this.client.from('dislikes').insert(this.buildVoteInsert(postId, voterId))
+    await this.mustSucceed(this.client.from('dislikes').insert(this.buildVoteInsert(postId, voterId)))
     return { liked: false, disliked: true }
   }
 
@@ -795,7 +815,12 @@ class SupabaseCommunityRepository implements CommunityRepository {
   }
 
   async recordView(postId: string): Promise<void> {
-    await this.client.rpc('record_post_view', { p_post_id: postId })
+    // 조회수는 실패해도 글 보기를 막지 않는다
+    try {
+      await this.client.rpc('record_post_view', { p_post_id: postId })
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -867,27 +892,27 @@ class UnconfiguredSupabaseCommunityRepository implements CommunityRepository {
     throw new Error(UnconfiguredSupabaseCommunityRepository.msg)
   }
 
-  async listComments(_postId: string): Promise<CommunityComment[]> { throw new Error(UnconfiguredSupabaseCommunityRepository.msg) }
-  async addComment(_input: { postId: string; authorId: string; authorDisplayName: string; body: string }): Promise<CommunityComment> { throw new Error(UnconfiguredSupabaseCommunityRepository.msg) }
-  async deleteComment(_id: string): Promise<void> { throw new Error(UnconfiguredSupabaseCommunityRepository.msg) }
-  async toggleLike(_postId: string, _userId: string): Promise<{ liked: boolean; disliked: boolean }> {
+  async listComments(): Promise<CommunityComment[]> { throw new Error(UnconfiguredSupabaseCommunityRepository.msg) }
+  async addComment(): Promise<CommunityComment> { throw new Error(UnconfiguredSupabaseCommunityRepository.msg) }
+  async deleteComment(): Promise<void> { throw new Error(UnconfiguredSupabaseCommunityRepository.msg) }
+  async toggleLike(): Promise<{ liked: boolean; disliked: boolean }> {
     throw new Error(UnconfiguredSupabaseCommunityRepository.msg)
   }
-  async toggleDislike(_postId: string, _userId: string): Promise<{ liked: boolean; disliked: boolean }> {
+  async toggleDislike(): Promise<{ liked: boolean; disliked: boolean }> {
     throw new Error(UnconfiguredSupabaseCommunityRepository.msg)
   }
-  async isLiked(_postId: string, _userId: string): Promise<boolean> {
+  async isLiked(): Promise<boolean> {
     throw new Error(UnconfiguredSupabaseCommunityRepository.msg)
   }
-  async isDisliked(_postId: string, _userId: string): Promise<boolean> {
+  async isDisliked(): Promise<boolean> {
     throw new Error(UnconfiguredSupabaseCommunityRepository.msg)
   }
-  async getVoteCounts(_postId: string): Promise<{ likeCount: number; dislikeCount: number }> {
+  async getVoteCounts(): Promise<{ likeCount: number; dislikeCount: number }> {
     throw new Error(UnconfiguredSupabaseCommunityRepository.msg)
   }
-  async recordView(_postId: string): Promise<void> {}
+  async recordView(): Promise<void> {}
 
-  async setCommunityGrade(_userId: string, _grade: number): Promise<void> {
+  async setCommunityGrade(): Promise<void> {
     throw new Error(UnconfiguredSupabaseCommunityRepository.msg)
   }
 }

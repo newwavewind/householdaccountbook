@@ -73,3 +73,22 @@ export function queryPostList(
 export function totalPages(total: number, pageSize: number): number {
   return Math.max(1, Math.ceil(total / pageSize))
 }
+
+/** ILIKE 패턴에서 %, _, \ 를 글자 그대로 찾게 한다. */
+export function escapeIlike(term: string): string {
+  return term.replace(/[%_\\]/g, '\\$&')
+}
+
+/** PostgREST 필터 값(괄호·쉼표가 들어가도 되게 큰따옴표로 감쌈) */
+export function quotePostgrestValue(value: string): string {
+  return `"${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+}
+
+/**
+ * 제목+내용 검색용 `or` 필터.
+ * 12-11: 예전에는 검색어를 그대로 붙여 「1,000」「(공지)」처럼 쉼표·괄호가 든 검색이 오류로 끝났다.
+ */
+export function buildTitleBodySearchFilter(search: string): string {
+  const pattern = quotePostgrestValue(`%${escapeIlike(search.trim())}%`)
+  return `title.ilike.${pattern},body.ilike.${pattern}`
+}

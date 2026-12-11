@@ -47,6 +47,27 @@ export function officialHolidayKind(name: string): CalendarLabelKind {
   return 'public'
 }
 
+/**
+ * 원격 JSON 중 「연도 → { YYYY-MM-DD: [이름…] }」 꼴만 남김.
+ * 모양이 다르면 달력 그리기에서 오류가 나거나 글자가 한 자씩 라벨로 찍히므로 걸러 냄.
+ */
+export function sanitizeRemoteHolidayJson(raw: unknown): Record<string, OfficialHolidayYearMap> {
+  const out: Record<string, OfficialHolidayYearMap> = {}
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out
+  for (const [y, map] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^\d{4}$/.test(y) || !map || typeof map !== 'object' || Array.isArray(map)) continue
+    const yearMap: Record<string, string[]> = {}
+    for (const [iso, names] of Object.entries(map as Record<string, unknown>)) {
+      if (!iso.startsWith(`${y}-`) || !/^\d{4}-\d{2}-\d{2}$/.test(iso)) continue
+      if (!Array.isArray(names)) continue
+      const list = names.filter((n): n is string => typeof n === 'string' && n.trim() !== '')
+      if (list.length > 0) yearMap[iso] = list
+    }
+    if (Object.keys(yearMap).length > 0) out[y] = yearMap
+  }
+  return out
+}
+
 /** 우주항공청 holidays.hyunbin.page — 신규 연도가 올라오면 앱 재배포 없이 반영 */
 export async function ensureOfficialHolidaysRemote(): Promise<boolean> {
   if (remoteByYear) return true
@@ -55,7 +76,7 @@ export async function ensureOfficialHolidaysRemote(): Promise<boolean> {
     remoteLoadPromise = fetch(OFFICIAL_BASIC_URL)
       .then(async (res) => {
         if (!res.ok) throw new Error(String(res.status))
-        const json = (await res.json()) as Record<string, OfficialHolidayYearMap>
+        const json = sanitizeRemoteHolidayJson((await res.json()) as unknown)
         remoteByYear = json
         for (const [y, map] of Object.entries(json)) {
           const year = Number(y)

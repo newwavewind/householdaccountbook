@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
@@ -8,11 +9,9 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { useLocation } from 'react-router-dom'
-import {
-  CalendarDecoratePanel,
-  isCalendarDecorateActive,
-} from '../calendar/CalendarDecoratePanel'
-import { useCalendarDecoration } from '../calendar/CalendarDecorationContext'
+import { CalendarDecoratePanel } from '../calendar/CalendarDecoratePanel'
+import { isCalendarDecorateActive } from '../calendar/calendarDecorationStorage'
+import { useCalendarDecoration } from '../calendar/calendarDecorationContextObject'
 import { DEFAULT_CALENDAR_DECORATION } from '../calendar/calendarDecorationStorage'
 import { useThemePreference } from './ThemeContext'
 import type { ThemePreference } from './themePreference'
@@ -166,11 +165,9 @@ export function AppearanceMenu() {
   }
 
   useLayoutEffect(() => {
-    if (!open) {
-      setPanelStyle(null)
-      return
-    }
-    reposition()
+    // 닫혀 있을 때는 아래 렌더에서 panelStyle 을 쓰지 않는다(다시 열면 그리기 전에 새로 잰다)
+    if (!open) return
+    // 자리는 다음 그림 차례에 잰다(그 전 한 번은 보이지 않는 자리에 그려져 크기를 잴 수 있음)
     const raf = requestAnimationFrame(reposition)
     window.addEventListener('resize', reposition)
     window.addEventListener('scroll', reposition, true)
@@ -181,10 +178,10 @@ export function AppearanceMenu() {
     }
   }, [open, showDiaryDecorate, preview])
 
-  const closePanel = () => {
+  const closePanel = useCallback(() => {
     revertPreview()
     setOpen(false)
-  }
+  }, [revertPreview])
 
   useEffect(() => {
     if (!open) return
@@ -202,15 +199,16 @@ export function AppearanceMenu() {
       document.removeEventListener('mousedown', onDoc, true)
       document.removeEventListener('keydown', onKey)
     }
-  }, [open, revertPreview])
+  }, [open, closePanel])
 
   useEffect(() => {
     if (!open) revertPreview()
   }, [open, revertPreview])
 
   const onDecoSave = () => {
-    applyDecoration(preview)
-    setDecoErr(null)
+    // 저장 공간이 모자라면 false — 조용히 넘기지 않고 알린다(12-11)
+    const saved = applyDecoration(preview)
+    setDecoErr(saved ? null : '사진이 커서 이 기기에 저장하지 못했어요. 더 작은 사진으로 다시 골라 주세요.')
   }
 
   const onDecoReset = () => {
@@ -290,7 +288,7 @@ export function AppearanceMenu() {
           aria-label="화면·꾸미기 설정"
           className={`${panelSurfaceClass} overflow-y-auto overscroll-contain`}
           style={
-            panelStyle ?? {
+            (open ? panelStyle : null) ?? {
               position: 'fixed',
               top: -9999,
               left: VIEWPORT_PAD,

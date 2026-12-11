@@ -6,25 +6,28 @@ import {
   saveDdays,
 } from './ddayStorage'
 import type { DdayEvent } from './ddayTypes'
-import { mergeDdayLists } from './ddayMerge'
+import { listAdapter } from '../calendar/diarySyncMerge'
+import type { DiarySyncConfig } from '../calendar/diarySyncController'
 import { useHouseholdJsonPayloadSync } from '../hooks/useHouseholdJsonPayloadSync'
 
 export type DdayCloudStatus = 'off' | 'loading' | 'ready' | 'error'
 
-const ddaySyncOpts = {
-  table: 'household_ddays' as const,
+export const ddaySyncConfig: DiarySyncConfig<DdayEvent[], DdayEvent> = {
+  table: 'household_ddays',
   channelPrefix: 'household-ddays',
   storageKey: DDAYS_STORAGE_KEY,
   loadLocal: loadDdays,
   saveLocal: saveDdays,
   parseRemotePayload: (raw: unknown) => parseDdaysPayload(raw),
   toRemotePayload: (events: DdayEvent[]) => ({ events }),
-  merge: mergeDdayLists,
-  isEmpty: (events: DdayEvent[]) => events.length === 0,
+  adapter: listAdapter<DdayEvent>(
+    (item) => parseDdaysPayload({ events: [item] })[0] ?? item,
+  ),
+  empty: () => [],
 }
 
 export function useHouseholdDDays() {
-  const sync = useHouseholdJsonPayloadSync(ddaySyncOpts)
+  const sync = useHouseholdJsonPayloadSync(ddaySyncConfig)
 
   return useMemo(
     () => ({

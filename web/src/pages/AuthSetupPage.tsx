@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { useCommunityAuth } from '../community/CommunityAuthContext'
@@ -10,8 +10,8 @@ import {
   supabaseAuthV1CallbackUrl,
   supabaseProjectRefFromUrl,
 } from '../lib/supabaseOAuthProbe'
-import { oauthCallbackFullUrl } from '../lib/appUrls'
-import { VERCEL_PRODUCTION_AUTH_CALLBACK } from '../lib/deployUrls'
+import { oauthCallbackFullUrl, sanitizeReturnPath } from '../lib/appUrls'
+import { PRODUCTION_AUTH_CALLBACK } from '../lib/deployUrls'
 
 function GoogleMark({ className = 'h-5 w-5' }: { className?: string }) {
   return (
@@ -39,6 +39,11 @@ function GoogleMark({ className = 'h-5 w-5' }: { className?: string }) {
 function SupabaseLoginScreen() {
   const auth = useCommunityAuth()
   const nav = useNavigate()
+  const loc = useLocation()
+  // 헤더·가드에서 넘겨준 「로그인 전에 보던 화면」
+  const returnTo = sanitizeReturnPath(
+    (loc.state as { from?: unknown } | null | undefined)?.from,
+  )
   const [busy, setBusy] = useState(false)
   const [oauthProbe, setOauthProbe] = useState<
     'pending' | 'ready' | 'google_off' | 'redirect' | 'other'
@@ -72,7 +77,7 @@ function SupabaseLoginScreen() {
   const onGoogle = async () => {
     setBusy(true)
     try {
-      await auth.signInWithGoogle()
+      await auth.signInWithGoogle(returnTo ?? undefined)
     } finally {
       setBusy(false)
     }
@@ -81,16 +86,16 @@ function SupabaseLoginScreen() {
   return (
     <main className="min-h-[calc(100dvh-3.5rem)] bg-gradient-to-b from-auth-gradient-from via-auth-gradient-via to-auth-gradient-to">
       <div className="mx-auto max-w-lg px-4 py-10 md:px-6 md:py-14">
-        <p className="text-center text-xs font-semibold uppercase tracking-[0.12em] text-green-accent">
-          Community
+        <p className="text-center text-xs font-semibold tracking-[0.12em] text-green-accent">
+          MJ가계부
         </p>
         <h1 className="mt-3 text-center font-serif-display text-3xl font-semibold text-starbucks-green md:text-[2rem]">
           로그인 · 가입
         </h1>
         <p className="mx-auto mt-3 max-w-md text-center text-sm leading-relaxed text-text-soft">
-          Google로 <strong className="font-medium text-text-faint">익명 로그인</strong>만 합니다.
-          실명은 공개되지 않고, 가입 직후 <strong className="font-medium text-text-faint">닉네임</strong>을
-          정해 커뮤니티에 활동합니다.
+          Google 계정으로 로그인하면 가계부·다이어리가 클라우드에 저장되어 다른 기기에서도 이어 쓸 수
+          있습니다. 실명은 공개되지 않고, 커뮤니티에는 직접 정한{' '}
+          <strong className="font-medium text-text-faint">닉네임</strong>만 보입니다.
         </p>
 
 
@@ -182,10 +187,10 @@ function SupabaseLoginScreen() {
                 variant="primary"
                 className="w-full sm:w-auto sm:min-w-[9rem]"
                 onClick={() =>
-                  nav(auth.needsNicknameSetup ? '/settings/account' : '/community')
+                  nav(auth.needsNicknameSetup ? '/settings/account' : (returnTo ?? '/community'))
                 }
               >
-                {auth.needsNicknameSetup ? '닉네임 정하기' : '커뮤니티로'}
+                {auth.needsNicknameSetup ? '닉네임 정하기' : returnTo ? '보던 화면으로' : '커뮤니티로'}
               </Button>
               {!auth.needsNicknameSetup ? (
                 <Button
@@ -355,7 +360,7 @@ VITE_SUPABASE_ANON_KEY=eyJhbG...`}
                 주소)과 <strong>Redirect URLs</strong>를 넣습니다. Redirect에는{' '}
                 <strong>실제로 쓰는 배포마다</strong> 앱 콜백을 모두 추가해야 합니다. (예:{' '}
                 <code className="rounded bg-ceramic px-1">http://localhost:5173/auth/callback</code>,{' '}
-                <code className="rounded bg-ceramic px-1">{VERCEL_PRODUCTION_AUTH_CALLBACK}</code>
+                <code className="rounded bg-ceramic px-1">{PRODUCTION_AUTH_CALLBACK}</code>
                 、GitHub Pages면{' '}
                 <code className="rounded bg-ceramic px-1">
                   https://계정.github.io/저장소명/auth/callback
@@ -363,8 +368,8 @@ VITE_SUPABASE_ANON_KEY=eyJhbG...`}
                 등 — 저장소 설정의 <code className="rounded bg-ceramic px-1">base</code>와 동일한
                 경로.)
                 <p className="mt-2 text-text-soft">
-                  아래 한 줄은 <strong>지금 이 창이 뜬 사이트</strong> 기준 콜백입니다. Vercel·Pages
-                  등에서 열었다면 그 주소에 맞게 Supabase에도 같은 형태로 등록하세요.
+                  아래 한 줄은 <strong>지금 이 창이 뜬 사이트</strong> 기준 콜백입니다. 다른 주소에서
+                  열었다면 그 주소에 맞게 Supabase에도 같은 형태로 등록하세요.
                 </p>
                 <pre className="mt-2 overflow-x-auto rounded-lg bg-house-green/10 p-3 text-xs">
                   {oauthCallbackFullUrl()}
@@ -411,8 +416,7 @@ VITE_SUPABASE_ANON_KEY=eyJhbG...`}
 
           {!import.meta.env.DEV && !sbConfigured ? (
             <p className="mt-6 text-center text-xs text-text-soft">
-              배포 환경에서는 호스팅(Vercel 등)에 위 환경 변수를 등록해야 Google 로그인이
-              동작합니다.
+              배포 환경에서는 빌드할 때 위 환경 변수를 넣어야 Google 로그인이 동작합니다.
             </p>
           ) : null}
         </>

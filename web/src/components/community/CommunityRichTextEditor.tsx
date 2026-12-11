@@ -45,6 +45,18 @@ const VideoNode = Node.create({
   },
 })
 
+const MAX_MEDIA_BYTES = 50 * 1024 * 1024
+
+/** 파일 이름에 확장자가 없거나 이상하면 MIME 으로 정한다(예: 「사진」 → jpg). */
+function mediaFileExtension(file: File): string {
+  const fromName = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
+  if (/^[a-z0-9]{1,5}$/.test(fromName)) return fromName
+  const fromType = (file.type.split('/')[1] ?? '').toLowerCase()
+  if (fromType === 'jpeg') return 'jpg'
+  if (fromType === 'quicktime') return 'mov'
+  return /^[a-z0-9]{1,5}$/.test(fromType) ? fromType : 'bin'
+}
+
 type Props = {
   initialHtml: string
   onHtmlChange: (html: string) => void
@@ -115,12 +127,22 @@ export function CommunityRichTextEditor({
   }, [editor, disabled])
 
   const handleMediaUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
+    const input = e.target
+    const file = input.files?.[0]
     if (!file || !editor) return
 
     const sb = getCommunitySupabase()
     if (!sb) {
       alert('Supabase 연결이 필요합니다.')
+      input.value = ''
+      return
+    }
+    // 저장소(community-media) 한도 50MB. 올리다가 실패하기 전에 알려 준다.
+    if (file.size > MAX_MEDIA_BYTES) {
+      alert(
+        `파일이 너무 큽니다(${(file.size / 1024 / 1024).toFixed(1)}MB). 50MB 이하의 사진·동영상만 올릴 수 있습니다.`,
+      )
+      input.value = ''
       return
     }
 
@@ -136,7 +158,7 @@ export function CommunityRichTextEditor({
         return
       }
 
-      const ext = file.name.split('.').pop() ?? 'bin'
+      const ext = mediaFileExtension(file)
       const path = session
         ? `${session.user.id}/${crypto.randomUUID()}.${ext}`
         : `guest/${getGuestVoterId()}/${crypto.randomUUID()}.${ext}`
@@ -300,6 +322,7 @@ export function CommunityRichTextEditor({
           disabled={disabled}
           onClick={() => editor.chain().focus().toggleBold().run()}
           data-active={editor.isActive('bold')}
+          aria-pressed={editor.isActive('bold')}
         >
           굵게
         </Button>
@@ -310,6 +333,7 @@ export function CommunityRichTextEditor({
           disabled={disabled}
           onClick={() => editor.chain().focus().toggleItalic().run()}
           data-active={editor.isActive('italic')}
+          aria-pressed={editor.isActive('italic')}
         >
           기울임
         </Button>
@@ -320,6 +344,7 @@ export function CommunityRichTextEditor({
           disabled={disabled}
           onClick={() => editor.chain().focus().toggleStrike().run()}
           data-active={editor.isActive('strike')}
+          aria-pressed={editor.isActive('strike')}
         >
           취소선
         </Button>

@@ -302,7 +302,7 @@ function filterExpenseTransactions(
   if (payFilter === 'all') return base
   if (payFilter === 'cash') return base.filter((t) => t.paymentMethod === 'cash')
   if (payFilter === 'ieum') return base.filter((t) => t.paymentMethod === 'ieum')
-  let list = base.filter((t) => t.paymentMethod === 'card')
+  const list = base.filter((t) => t.paymentMethod === 'card')
   if (cardBrandFilter === null) return list
   if (cardBrandFilter === LEGACY_CARD_BRAND_SENTINEL) {
     return list.filter((t) => !t.cardBrand)
@@ -436,6 +436,62 @@ function todayIso() {
   return `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`
 }
 
+/** `?ledgerDay=YYYY-MM-DD` 검사 — 달력에 없는 날(2월 30일 등)이면 null */
+function parseLedgerDayParam(raw: string | null): { y: number; m: number } | null {
+  if (!raw || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null
+  const [y, mo, dd] = raw.split('-').map(Number)
+  const dt = new Date(y, mo - 1, dd)
+  if (
+    dt.getFullYear() !== y ||
+    dt.getMonth() !== mo - 1 ||
+    dt.getDate() !== dd
+  ) {
+    return null
+  }
+  return { y, m: mo - 1 }
+}
+
+function monthKey(y: number, m: number) {
+  return `${y}-${m}`
+}
+
+/** 열려 있는 동안 Esc 키로 닫기 */
+function useEscapeKey(active: boolean, onEscape: () => void) {
+  useEffect(() => {
+    if (!active) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onEscape()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [active, onEscape])
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch {
+    /* 아래 예전 방식으로 */
+  }
+  try {
+    const ta = document.createElement('textarea')
+    ta.value = text
+    ta.setAttribute('readonly', '')
+    ta.style.position = 'fixed'
+    ta.style.opacity = '0'
+    document.body.appendChild(ta)
+    ta.select()
+    const ok = document.execCommand('copy')
+    ta.remove()
+    return ok
+  } catch {
+    return false
+  }
+}
+
 export default function LedgerApp() {
   const {
     transactions,
@@ -443,8 +499,12 @@ export default function LedgerApp() {
     update,
     remove,
     syncState,
+    retrySync,
     userId,
     householdId,
+    householdStatus,
+    householdError,
+    retryHousehold,
     cloudMembers,
     setCloudMembers,
   } = useLedger()
@@ -452,16 +512,34 @@ export default function LedgerApp() {
   const { preference: uiTheme } = useThemePreference()
 
   const isSupabase = ledgerBackendMode() === 'supabase'
-  const showHouseholdSetup = isSupabase && !!userId && !householdId
+  // 가구 조회가 끝나고 「가구 없음」이 확인됐을 때만 설정 창을 띄움
+  // (예전엔 조회 중·조회 실패에도 떠서, 가구가 있는 사람이 새 가구를 만들 수 있었다)
+  const showHouseholdSetup =
+    isSupabase && !!userId && householdStatus === 'ready' && !householdId
 
-  const [householdCode, setHouseholdCode] = useState<string | null>(null)
+  const [householdCodeState, setHouseholdCodeState] = useState<{
+    id: string
+    code: string
+  } | null>(null)
   useEffect(() => {
-    if (!householdId) { setHouseholdCode(null); return }
+    if (!householdId) return
     const sb = getSupabase()
     if (!sb) return
+    let cancelled = false
     void sb.from('households').select('code').eq('id', householdId).maybeSingle()
-      .then(({ data }) => { if (data) setHouseholdCode(data.code as string) })
+      .then(({ data }) => {
+        if (cancelled) return
+        const code = (data as { code?: unknown } | null)?.code
+        if (typeof code === 'string' && code) {
+          setHouseholdCodeState({ id: householdId, code })
+        }
+      })
+    return () => { cancelled = true }
   }, [householdId])
+  const householdCode =
+    householdCodeState && householdCodeState.id === householdId
+      ? householdCodeState.code
+      : null
   const now = useMemo(() => new Date(), [])
   const [cursor, setCursor] = useState({
     y: now.getFullYear(),
@@ -470,7 +548,6 @@ export default function LedgerApp() {
   const [detailPanel, setDetailPanel] = useState<LedgerDetailPanel>('transactions')
   const [txListTab, setTxListTab] = useState<TxListTab>('all')
   const [txListPageSize, setTxListPageSize] = useState<TxListPageSize>(10)
-  const [txListPage, setTxListPage] = useState(1)
   const [txSort, setTxSort] = useState<TxListSort>({
     primary: 'amount',
     amountDir: 'desc',
@@ -486,28 +563,45 @@ export default function LedgerApp() {
   const [dayModalIso, setDayModalIso] = useState<string | null>(null)
   const [expensePayFilter, setExpensePayFilter] =
     useState<ExpensePayFilter>('all')
-  const [expenseCardBrandFilter, setExpenseCardBrandFilter] = useState<
+  const [expenseCardBrandFilterRaw, setExpenseCardBrandFilter] = useState<
     string | null
   >(null)
   const [formOpen, setFormOpen] = useState(false)
+  /** 열 때마다 바꿔 거래 입력 창을 새 값으로 시작하게 함 */
+  const [formSession, setFormSession] = useState(0)
   const [formInitial, setFormInitial] = useState<Transaction | null>(null)
   const [formDefaultDate, setFormDefaultDate] = useState<string | undefined>()
   const [selectedMember, setSelectedMember] = useState<string | null>(null)
   const [newMemberName, setNewMemberName] = useState('')
   const [deleteConfirm, setDeleteConfirm] = useState<{ member: string; step: 1 | 2 } | null>(null)
   const [memberManageOpen, setMemberManageOpen] = useState(false)
-  const [noSpendCelebrate, setNoSpendCelebrate] = useState(false)
+  const [copyNotice, setCopyNotice] = useState<string | null>(null)
+  /** 무지출 축하를 켠 달. 다른 달로 옮기면 꺼짐 */
+  const [celebrateMonthKey, setCelebrateMonthKey] = useState<string | null>(null)
+  const cursorKey = monthKey(cursor.y, cursor.m)
+  if (celebrateMonthKey !== null && celebrateMonthKey !== cursorKey) {
+    setCelebrateMonthKey(null)
+  }
+  const noSpendCelebrate = celebrateMonthKey === cursorKey
 
-  const toggleNoSpendCelebrate = useCallback(() => {
-    setNoSpendCelebrate((on) => {
-      if (!on) burstNoSpendConfetti()
-      return !on
-    })
-  }, [])
+  /** 배너를 누르면 이번 달로 옮겨 축하를 켜고 끔.
+   *  예전엔 다른 달을 보다가 누르면 달이 바뀌며 축하가 바로 꺼졌다. */
+  const toggleNoSpendCelebrate = () => {
+    const n = new Date()
+    const key = monthKey(n.getFullYear(), n.getMonth())
+    setCursor({ y: n.getFullYear(), m: n.getMonth() })
+    if (celebrateMonthKey === key) {
+      setCelebrateMonthKey(null)
+    } else {
+      burstNoSpendConfetti()
+      setCelebrateMonthKey(key)
+    }
+  }
 
-  useEffect(() => {
-    setNoSpendCelebrate(false)
-  }, [cursor.y, cursor.m])
+  const closeMemberManage = useCallback(() => setMemberManageOpen(false), [])
+  const closeDeleteConfirm = useCallback(() => setDeleteConfirm(null), [])
+  useEscapeKey(memberManageOpen, closeMemberManage)
+  useEscapeKey(deleteConfirm !== null, closeDeleteConfirm)
 
   const moveMember = useCallback(
     (index: number, dir: -1 | 1) => {
@@ -623,6 +717,59 @@ export default function LedgerApp() {
     [filtered],
   )
 
+  const expensePaymentBreakdown = useMemo(() => {
+    let cash = 0
+    let ieum = 0
+    let legacy = 0
+    /** 카드인데 카드사를 안 고른 지출 건수 (「미입력」 고르기용) */
+    let cardLegacy = 0
+    const cardMap = new Map<string, number>()
+    for (const t of filtered) {
+      if (t.type !== 'expense') continue
+      if (t.paymentMethod === 'cash') cash += t.amount
+      else if (t.paymentMethod === 'ieum') ieum += t.amount
+      else if (t.paymentMethod === 'card') {
+        if (t.cardBrand) {
+          cardMap.set(
+            t.cardBrand,
+            (cardMap.get(t.cardBrand) ?? 0) + t.amount,
+          )
+        } else {
+          legacy += t.amount
+          cardLegacy += 1
+        }
+      } else {
+        legacy += t.amount
+      }
+    }
+    const cardRows = [...cardMap.entries()]
+      .map(([id, sum]) => ({
+        id,
+        label: cardBrandLabel(id) ?? id,
+        sum,
+      }))
+      .filter((r) => r.sum > 0)
+      .sort((a, b) => b.sum - a.sum)
+    return { cash, ieum, legacy, cardLegacy, cardRows }
+  }, [filtered])
+
+  /** 고른 카드사가 이 달 목록에 없으면 「전체」로 봄 */
+  const expenseCardBrandFilter = useMemo(() => {
+    if (expensePayFilter !== 'card' || expenseCardBrandFilterRaw === null) {
+      return expenseCardBrandFilterRaw
+    }
+    if (expenseCardBrandFilterRaw === LEGACY_CARD_BRAND_SENTINEL) {
+      return expensePaymentBreakdown.cardLegacy > 0
+        ? expenseCardBrandFilterRaw
+        : null
+    }
+    return expensePaymentBreakdown.cardRows.some(
+      (r) => r.id === expenseCardBrandFilterRaw,
+    )
+      ? expenseCardBrandFilterRaw
+      : null
+  }, [expensePayFilter, expenseCardBrandFilterRaw, expensePaymentBreakdown])
+
   const toggleTxAmount = useCallback(() => {
     setTxSort((prev) => ({
       ...prev,
@@ -696,27 +843,38 @@ export default function LedgerApp() {
     [displayedTransactions.length, txListPageSize],
   )
 
+  /** 탭·정렬·필터·달이 바뀌면 1쪽부터 */
+  const txListResetKey = [
+    txListTab,
+    txSort.primary,
+    txSort.amountDir,
+    txSort.dateDir,
+    expensePayFilter,
+    expenseCardBrandFilter ?? '',
+    selectedMember ?? '',
+    cursor.y,
+    cursor.m,
+  ].join('|')
+  const [txListPageState, setTxListPageState] = useState({
+    key: txListResetKey,
+    page: 1,
+  })
+  const txListPage = Math.min(
+    Math.max(1, txListPageState.key === txListResetKey ? txListPageState.page : 1),
+    txListPageCountValue,
+  )
+  const setTxListPage = (next: number | ((p: number) => number)) => {
+    setTxListPageState({
+      key: txListResetKey,
+      page: typeof next === 'function' ? next(txListPage) : next,
+    })
+  }
+
   const visibleTransactions = useMemo(() => {
     if (txListPageSize === 'all') return displayedTransactions
     const start = (txListPage - 1) * txListPageSize
     return displayedTransactions.slice(start, start + txListPageSize)
   }, [displayedTransactions, txListPageSize, txListPage])
-
-  useEffect(() => {
-    setTxListPage(1)
-  }, [
-    txListTab,
-    txSort,
-    expensePayFilter,
-    expenseCardBrandFilter,
-    selectedMember,
-    cursor.y,
-    cursor.m,
-  ])
-
-  useEffect(() => {
-    setTxListPage((p) => Math.min(p, txListPageCountValue))
-  }, [txListPageCountValue])
 
   const monthNetTotal = incomeTotal - expenseTotal
 
@@ -732,63 +890,6 @@ export default function LedgerApp() {
       LEDGER_DETAIL_PANELS.length
     setDetailPanel(LEDGER_DETAIL_PANELS[next].id)
   }, [detailPanelIndex])
-
-  const expensePaymentBreakdown = useMemo(() => {
-    let cash = 0
-    let ieum = 0
-    let legacy = 0
-    const cardMap = new Map<string, number>()
-    for (const t of filtered) {
-      if (t.type !== 'expense') continue
-      if (t.paymentMethod === 'cash') cash += t.amount
-      else if (t.paymentMethod === 'ieum') ieum += t.amount
-      else if (t.paymentMethod === 'card') {
-        if (t.cardBrand) {
-          cardMap.set(
-            t.cardBrand,
-            (cardMap.get(t.cardBrand) ?? 0) + t.amount,
-          )
-        } else {
-          legacy += t.amount
-        }
-      } else {
-        legacy += t.amount
-      }
-    }
-    const cardRows = [...cardMap.entries()]
-      .map(([id, sum]) => ({
-        id,
-        label: cardBrandLabel(id) ?? id,
-        sum,
-      }))
-      .filter((r) => r.sum > 0)
-      .sort((a, b) => b.sum - a.sum)
-    return { cash, ieum, legacy, cardRows }
-  }, [filtered])
-
-  useEffect(() => {
-    if (expensePayFilter !== 'card') return
-    if (expenseCardBrandFilter === null) return
-    if (expenseCardBrandFilter === LEGACY_CARD_BRAND_SENTINEL) {
-      if (expensePaymentBreakdown.legacy <= 0) {
-        setExpenseCardBrandFilter(null)
-      }
-      return
-    }
-    if (
-      expensePaymentBreakdown.cardRows.some(
-        (r) => r.id === expenseCardBrandFilter,
-      )
-    ) {
-      return
-    }
-    setExpenseCardBrandFilter(null)
-  }, [
-    expensePayFilter,
-    expenseCardBrandFilter,
-    expensePaymentBreakdown.cardRows,
-    expensePaymentBreakdown.legacy,
-  ])
 
   const dayModalTxs = useMemo(
     () =>
@@ -825,28 +926,30 @@ export default function LedgerApp() {
     setDayModalIso(iso)
   }, [])
 
+  // 달력 화면에서 `/ledger?ledgerDay=YYYY-MM-DD` 로 오면 그 날을 열어 줌
+  const ledgerDayParam = searchParams.get('ledgerDay')
+  const [handledLedgerDay, setHandledLedgerDay] = useState<string | null>(null)
+  if (ledgerDayParam !== handledLedgerDay) {
+    setHandledLedgerDay(ledgerDayParam)
+    const parsed = parseLedgerDayParam(ledgerDayParam)
+    if (parsed && ledgerDayParam) {
+      setCursor(parsed)
+      setSelectedIso(ledgerDayParam)
+      setDayModalIso(ledgerDayParam)
+    }
+  }
   useEffect(() => {
-    const raw = searchParams.get('ledgerDay')
-    if (!raw) return
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-      setSearchParams({}, { replace: true })
-      return
-    }
-    const [y, mo, dd] = raw.split('-').map(Number)
-    const dt = new Date(y, mo - 1, dd)
-    if (
-      dt.getFullYear() !== y ||
-      dt.getMonth() !== mo - 1 ||
-      dt.getDate() !== dd
-    ) {
-      setSearchParams({}, { replace: true })
-      return
-    }
-    setCursor({ y, m: mo - 1 })
-    setSelectedIso(raw)
-    setDayModalIso(raw)
-    setSearchParams({}, { replace: true })
-  }, [searchParams, setSearchParams])
+    if (ledgerDayParam == null) return
+    // 다른 주소 값은 남기고 ledgerDay 만 지움
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        next.delete('ledgerDay')
+        return next
+      },
+      { replace: true },
+    )
+  }, [ledgerDayParam, setSearchParams])
 
   function goPrevMonth() {
     setCursor(({ y, m }) => {
@@ -862,14 +965,10 @@ export default function LedgerApp() {
     })
   }
 
-  function goThisMonth() {
-    const n = new Date()
-    setCursor({ y: n.getFullYear(), m: n.getMonth() })
-  }
-
   function openAddForm(iso?: string) {
     setFormInitial(null)
     setFormDefaultDate(iso ?? selectedIso ?? todayIso())
+    setFormSession((n) => n + 1)
     setFormOpen(true)
   }
 
@@ -928,6 +1027,50 @@ export default function LedgerApp() {
           </p>
         </div>
       ) : null}
+      {syncState.mode === 'cloud' && syncState.status === 'error' ? (
+        <div className="mx-auto max-w-5xl px-4 pt-3 md:px-6" role="alert">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-300/70 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+            <p className="min-w-0 flex-1 leading-relaxed">
+              <span className="font-semibold">서버와 동기화하지 못했어요.</span>{' '}
+              이 기기에서 적은 내용은 남아 있고, 연결되면 다시 올립니다.
+              {syncState.errorMessage ? (
+                <span className="mt-0.5 block text-[11px] text-amber-900/70">
+                  {syncState.errorMessage}
+                </span>
+              ) : null}
+            </p>
+            <button
+              type="button"
+              className="shrink-0 rounded-lg border border-amber-400/80 bg-white/80 px-3 py-1.5 font-semibold text-amber-950 hover:bg-white"
+              onClick={retrySync}
+            >
+              다시 시도
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {isSupabase && householdStatus === 'error' ? (
+        <div className="mx-auto max-w-5xl px-4 pt-3 md:px-6" role="alert">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-300/70 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950">
+            <p className="min-w-0 flex-1 leading-relaxed">
+              <span className="font-semibold">가족 장부 정보를 불러오지 못했어요.</span>{' '}
+              인터넷 연결을 확인한 뒤 다시 시도해 주세요.
+              {householdError ? (
+                <span className="mt-0.5 block text-[11px] text-amber-900/70">
+                  {householdError}
+                </span>
+              ) : null}
+            </p>
+            <button
+              type="button"
+              className="shrink-0 rounded-lg border border-amber-400/80 bg-white/80 px-3 py-1.5 font-semibold text-amber-950 hover:bg-white"
+              onClick={retryHousehold}
+            >
+              다시 시도
+            </button>
+          </div>
+        </div>
+      ) : null}
       <header className="relative z-10 bg-transparent">
         <div className="mx-auto flex min-h-16 max-w-5xl flex-wrap items-center justify-between gap-2 px-4 py-2 md:h-[4.5rem] md:flex-nowrap md:gap-3 md:py-0 md:px-6 lg:h-[5.2rem]">
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -960,10 +1103,7 @@ export default function LedgerApp() {
             eligibleDayCount={noSpendStats.eligibleDayCount}
             monthLabel={formatMonthLabel(cursor.y, cursor.m)}
             active={noSpendCelebrate}
-            onToggleCelebrate={() => {
-              goThisMonth()
-              toggleNoSpendCelebrate()
-            }}
+            onToggleCelebrate={toggleNoSpendCelebrate}
           />
         </div>
       </header>
@@ -1011,7 +1151,10 @@ export default function LedgerApp() {
                 type="button"
                 variant="outlined"
                 className="!inline-flex !h-7 !min-h-0 shrink-0 !items-center !gap-1 !rounded-full !px-2.5 !py-0 !text-[11px]"
-                onClick={() => setMemberManageOpen(true)}
+                onClick={() => {
+                  setCopyNotice(null)
+                  setMemberManageOpen(true)
+                }}
               >
                 <BulkRowManageIcon className="size-3" />
                 관리
@@ -1119,15 +1262,23 @@ export default function LedgerApp() {
                         type="button"
                         className="shrink-0 rounded-lg border border-border-subtle px-3 py-2 text-xs font-medium text-text-secondary hover:bg-neutral-cool"
                         onClick={() => {
-                          void navigator.clipboard.writeText(householdCode)
-                          alert(
-                            '공유코드를 복사했어요. 카톡 등으로 가족에게 보내 주세요.',
-                          )
+                          void copyText(householdCode).then((ok) => {
+                            setCopyNotice(
+                              ok
+                                ? '복사했어요. 카톡 등으로 가족에게 보내 주세요.'
+                                : '복사하지 못했어요. 코드를 길게 눌러 직접 복사해 주세요.',
+                            )
+                          })
                         }}
                       >
                         복사
                       </button>
                     </div>
+                    {copyNotice ? (
+                      <p className="mt-1.5 text-xs text-text-soft" role="status">
+                        {copyNotice}
+                      </p>
+                    ) : null}
                   </div>
                 ) : null}
                 {cloudMembers.length > 0 ? (
@@ -1197,16 +1348,20 @@ export default function LedgerApp() {
         {/* 구성원 삭제 확인 모달 */}
         {deleteConfirm && (
           <div
-            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40"
+            className="fixed inset-0 z-[90] flex items-center justify-center bg-black/40 p-4"
+            role="presentation"
             onClick={() => setDeleteConfirm(null)}
           >
             <div
-              className="w-72 rounded-[var(--radius-card)] bg-surface-raised p-6 shadow-[var(--shadow-card)]"
+              role="alertdialog"
+              aria-modal
+              aria-labelledby="member-delete-title"
+              className="w-full max-w-[18rem] rounded-[var(--radius-card)] bg-surface-raised p-6 shadow-[var(--shadow-card)]"
               onClick={(e) => e.stopPropagation()}
             >
               {deleteConfirm.step === 1 ? (
                 <>
-                  <p className="text-center text-base font-semibold text-text-primary">
+                  <p id="member-delete-title" className="text-center text-base font-semibold text-text-primary">
                     「{deleteConfirm.member}」을(를)<br />삭제하시겠습니까?
                   </p>
                   <div className="mt-5 flex gap-3">
@@ -1216,11 +1371,11 @@ export default function LedgerApp() {
                 </>
               ) : (
                 <>
-                  <p className="text-center text-base font-semibold text-danger">
+                  <p id="member-delete-title" className="text-center text-base font-semibold text-danger">
                     정말 삭제하시겠습니까?
                   </p>
                   <p className="mt-1 text-center text-xs text-text-soft">
-                    이 작업은 되돌릴 수 없습니다.
+                    구성원 이름만 목록에서 빠지고, 이미 적은 거래는 그대로 남습니다.
                   </p>
                   <div className="mt-5 flex gap-3">
                     <Button type="button" variant="outlined" className="flex-1" onClick={() => setDeleteConfirm(null)}>아니오</Button>
@@ -1437,7 +1592,7 @@ export default function LedgerApp() {
                   value={expensePayFilter}
                   cardBrandFilter={expenseCardBrandFilter}
                   cardRows={expensePaymentBreakdown.cardRows}
-                  legacyCount={expensePaymentBreakdown.legacy}
+                  legacyCount={expensePaymentBreakdown.cardLegacy}
                   selectedTotal={expenseFilteredTotal}
                   fmtKrw={fmtKrw}
                   onChange={(id) => {
@@ -1461,13 +1616,13 @@ export default function LedgerApp() {
             {displayedTransactions.length === 0 ? (
               <p className="py-10 text-center text-sm text-text-soft">
                 {txListTab === 'income' && monthIncomeTransactions.length === 0
-                  ? '이번 달 수입 기록이 없습니다.'
-                  : txListTab === 'expense' && expenseTotal === 0
-                    ? '이번 달 지출 기록이 없습니다.'
+                  ? `${cursor.m + 1}월 수입 기록이 없습니다.`
+                  : txListTab === 'expense' && monthExpenseTransactions.length === 0
+                    ? `${cursor.m + 1}월 지출 기록이 없습니다.`
                     : txListTab === 'expense'
                       ? '선택한 수단에 해당하는 지출이 없습니다.'
                       : filtered.length === 0
-                        ? '이번 달 거래 기록이 없습니다.'
+                        ? `${cursor.m + 1}월 거래 기록이 없습니다.`
                         : '선택한 수단에 해당하는 거래가 없습니다.'}
               </p>
             ) : (
@@ -1553,6 +1708,7 @@ export default function LedgerApp() {
                 <ExpenseCategoryBreakdown
                   expenses={monthExpenseTransactions}
                   fmtKrw={fmtKrw}
+                  periodLabel={`${cursor.m + 1}월`}
                 />
               </div>
             ) : (
@@ -1593,6 +1749,7 @@ export default function LedgerApp() {
               setDayModalIso(null)
               setFormInitial(t)
               setFormDefaultDate(t.date)
+              setFormSession((n) => n + 1)
               setFormOpen(true)
             }}
             onAddForDay={() => {
@@ -1603,6 +1760,7 @@ export default function LedgerApp() {
           />
 
           <TransactionFormModal
+            key={formSession}
             open={formOpen}
             initial={formInitial}
             defaultDate={formDefaultDate}

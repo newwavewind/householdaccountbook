@@ -303,7 +303,8 @@ function RevenueWorkspace({ owner, shared, onSharedRefresh }: { owner: string; s
     { document: StoreDocument; rows: RevenueRow[] }[] | null
   >(null);
   const [restore, setRestore] = useState<RevenueData | null>(null);
-  const [undo, setRestoreUndo] = useState<RevenueData | null>(null);
+  // Undo re-inserts only the deleted record, so a sync or cloud merge made after the deletion is kept.
+  const [undo, setRestoreUndo] = useState<((d: RevenueData) => RevenueData) | null>(null);
   const [taxYear, setTaxYear] = useState(String(new Date().getFullYear())),
     [taxHalf, setTaxHalf] = useState<"1" | "2">(
       new Date().getMonth() < 6 ? "1" : "2",
@@ -1732,12 +1733,11 @@ function RevenueWorkspace({ owner, shared, onSharedRefresh }: { owner: string; s
                       <button
                         className="rev-text-button"
                         onClick={() => {
-                          const previous = data;
                           update((d) => ({
                             ...d,
                             payouts: d.payouts.filter((x) => x.id !== p.id),
                           }));
-                          setUndo(previous);
+                          setUndo((d) => d.payouts.some((x) => x.id === p.id) ? d : { ...d, payouts: [...d.payouts, p] });
                         }} disabled={readOnly}
                       >
                         기록 삭제
@@ -1794,14 +1794,13 @@ function RevenueWorkspace({ owner, shared, onSharedRefresh }: { owner: string; s
                           <button
                             className="rev-text-button"
                             onClick={() => {
-                              const previous = data;
                               update((d) => ({
                                 ...d,
                                 expenses: d.expenses.filter(
                                   (x) => x.id !== e.id,
                                 ),
                               }));
-                              setUndo(previous);
+                              setUndo((d) => d.expenses.some((x) => x.id === e.id) ? d : { ...d, expenses: [...d.expenses, e] });
                             }} disabled={readOnly}
                           >
                             삭제
@@ -2359,7 +2358,10 @@ function RevenueWorkspace({ owner, shared, onSharedRefresh }: { owner: string; s
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") fileInput.current?.click();
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    fileInput.current?.click();
+                  }
                 }}
               >
                 <Icon name="upload" />
@@ -2400,10 +2402,12 @@ function RevenueWorkspace({ owner, shared, onSharedRefresh }: { owner: string; s
                       setBusy(true);
                       setProgress("환율 자동 조회 중…");
                       try {
+                        const baselineRates = data.rates;
                         const fetched = await fetchMonthRatesKrw(month, codes);
+                        // Never replace a rate the user typed by hand with an automatic one.
                         update((d) => ({
                           ...d,
-                          rates: { ...d.rates, ...fetched },
+                          rates: mergeFetchedRevenueRates(d.rates, fetched, baselineRates),
                         }));
                         setToast(
                           Object.keys(fetched).length
@@ -2586,8 +2590,8 @@ function RevenueWorkspace({ owner, shared, onSharedRefresh }: { owner: string; s
     </main>
   );
 
-  function setUndo(previous: RevenueData) {
-    setRestoreUndo(previous);
+  function setUndo(restoreDeleted: (d: RevenueData) => RevenueData) {
+    setRestoreUndo(() => restoreDeleted);
     setToast("기록을 삭제했습니다. 아래 버튼으로 되돌릴 수 있습니다.");
   }
   function renderDialogs() {

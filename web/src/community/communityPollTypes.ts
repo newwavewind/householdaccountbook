@@ -62,18 +62,38 @@ function normalizeSettings(raw: Partial<CommunityPollSettings> | undefined): Com
   }
 }
 
+/**
+ * 글 본문의 data-poll(JSON)을 읽는다. 본문은 누구나 쓸 수 있으므로 모양을 모두 확인한다.
+ * (12-11: 항목 이름이 글자가 아니면 글 화면이 「화면을 불러오지 못했습니다」로 멈췄다.)
+ */
 export function parsePollData(raw: string | null | undefined): CommunityPollData | null {
   if (!raw) return null
   try {
-    const p = JSON.parse(raw) as CommunityPollData & { settings?: Partial<CommunityPollSettings> }
-    if (!p.pollId || !p.question || !Array.isArray(p.options) || p.options.length < 2) {
-      return null
+    const p = JSON.parse(raw) as Record<string, unknown> | null
+    if (!p || typeof p !== 'object') return null
+    const pollId = typeof p.pollId === 'string' ? p.pollId.trim() : ''
+    const question = typeof p.question === 'string' ? p.question.trim() : ''
+    if (!pollId || !question || !Array.isArray(p.options)) return null
+    const seen = new Set<string>()
+    const options: PollOption[] = []
+    for (const o of p.options as unknown[]) {
+      if (!o || typeof o !== 'object') continue
+      const { id, label } = o as { id?: unknown; label?: unknown }
+      if (typeof id !== 'string' || !id || seen.has(id)) continue
+      if (typeof label !== 'string' || !label.trim()) continue
+      seen.add(id)
+      options.push({ id, label: label.trim() })
     }
+    if (options.length < 2) return null
+    const settings =
+      p.settings && typeof p.settings === 'object'
+        ? (p.settings as Partial<CommunityPollSettings>)
+        : undefined
     return {
-      pollId: p.pollId,
-      question: p.question,
-      options: p.options,
-      settings: normalizeSettings(p.settings),
+      pollId,
+      question,
+      options,
+      settings: normalizeSettings(settings),
     }
   } catch {
     return null

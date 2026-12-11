@@ -1,4 +1,4 @@
-import { summarize, shiftMonth, platformName } from "./model";
+import { money, monthLabel, summarize, shiftMonth, platformName } from "./model";
 import { summarizePeriodCoverage } from "./completeness";
 import type { ConnectorStatus, RevenueData } from "./types";
 
@@ -16,6 +16,7 @@ export function detectAnomalies(
   dismissed: string[] = [],
 ): Anomaly[] {
   const out: Anomaly[] = [];
+  // Month-specific ids: dismissing one month's alert must not hide the same alert in later months.
   const add = (a: Anomaly) => {
     if (!dismissed.includes(a.id)) out.push(a);
   };
@@ -26,10 +27,10 @@ export function detectAnomalies(
 
   if (!rows.length) {
     add({
-      id: "no-rows-month",
+      id: `no-rows-month:${month}`,
       severity: "warn",
-      title: "이번 달 보고서 없음",
-      body: `${month} 데이터가 없습니다. 동기화 또는 파일 가져오기를 실행해 주세요.`,
+      title: `${monthLabel(month)} 보고서 없음`,
+      body: `${monthLabel(month)} 자료가 없습니다. 최신 자료 가져오기 또는 파일 가져오기를 실행해 주세요.`,
     });
   }
 
@@ -65,16 +66,16 @@ export function detectAnomalies(
   const prevVal = prevSum.gross - prevSum.refunds;
   if (comparableStores.length && !curComparison.missingGrossFx && !prevSum.missingGrossFx && prevVal > 0 && curVal < prevVal * 0.5) {
     add({
-      id: "revenue-drop-50",
+      id: `revenue-drop-50:${month}`,
       severity: "warn",
       title: "전월 대비 매출 급감",
-      body: `전월 대비 50% 이상 줄었습니다.`,
+      body: `환불 차감 후 판매액이 ₩${money(prevVal)}에서 ₩${money(curVal)}로 50% 넘게 줄었습니다. 같은 스토어끼리만 비교했어요.`,
     });
   }
 
   if (curSum.refunds > 0 && curSum.gross > 0 && curSum.refunds / curSum.gross > 0.15) {
     add({
-      id: "refund-spike",
+      id: `refund-spike:${month}`,
       severity: "info",
       title: "환불 비중 높음",
       body: `매출의 ${((curSum.refunds / curSum.gross) * 100).toFixed(0)}%가 환불입니다.`,
@@ -84,7 +85,7 @@ export function detectAnomalies(
   const missing = summarize(rows.filter((r) => r.basis === "settled"), data).missing + curSum.missing;
   if (missing > 0) {
     add({
-      id: "fx-missing",
+      id: `fx-missing:${month}`,
       severity: "warn",
       title: "환율 미입력",
       body: `${missing}건의 매출 또는 수익 환율을 확인해 주세요.`,

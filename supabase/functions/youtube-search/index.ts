@@ -77,7 +77,10 @@ async function searchInnerTube(q: string): Promise<YoutubeSearchItem[] | null> {
       query: q,
     }),
   })
-  if (!res.ok) return null
+  if (!res.ok) {
+    await res.body?.cancel()
+    return null
+  }
   const data = await res.json()
   const items: YoutubeSearchItem[] = []
   const seen = new Set<string>()
@@ -116,7 +119,10 @@ async function searchYoutubeDataApi(q: string, apiKey: string): Promise<YoutubeS
   const url =
     `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=12&q=${encodeURIComponent(q)}&key=${apiKey}`
   const res = await fetchTimed(url)
-  if (!res.ok) return null
+  if (!res.ok) {
+    await res.body?.cancel()
+    return null
+  }
   const data = (await res.json()) as {
     items?: Array<{
       id?: { videoId?: string }
@@ -148,7 +154,10 @@ async function searchPiped(base: string, q: string): Promise<YoutubeSearchItem[]
   const res = await fetchTimed(`${base}/search?q=${encodeURIComponent(q)}&filter=videos`, {
     headers: { 'User-Agent': 'MJ-Household/1.0' },
   })
-  if (!res.ok) return null
+  if (!res.ok) {
+    await res.body?.cancel()
+    return null
+  }
   const text = await res.text()
   if (text.includes('shutdown') || text.includes('Shutdown')) return null
   let data: { items?: Array<{ url?: string; title?: string; uploaderName?: string; thumbnail?: string; type?: string }> }
@@ -178,18 +187,25 @@ Deno.serve(async (req) => {
     return new Response('ok', { headers: corsHeaders })
   }
 
-  const q = new URL(req.url).searchParams.get('q')?.trim()
+  const q = new URL(req.url).searchParams.get('q')?.trim().slice(0, 200)
   if (!q) return json([])
 
   const apiKey = Deno.env.get('YOUTUBE_API_KEY')?.trim()
 
   try {
+    // One source failing (timeout, quota) must not skip the next one.
     if (apiKey) {
-      const apiItems = await searchYoutubeDataApi(q, apiKey)
+      const apiItems = await searchYoutubeDataApi(q, apiKey).catch((e) => {
+        console.error('youtube data api failed', e instanceof Error ? e.name : String(e))
+        return null
+      })
       if (apiItems) return json(apiItems)
     }
 
-    const inner = await searchInnerTube(q)
+    const inner = await searchInnerTube(q).catch((e) => {
+      console.error('youtube innertube failed', e instanceof Error ? e.name : String(e))
+      return null
+    })
     if (inner) return json(inner)
 
     const pipedBases = [
@@ -210,7 +226,7 @@ Deno.serve(async (req) => {
       404,
     )
   } catch (e) {
-    const msg = e instanceof Error ? e.message : '검색 실패'
-    return json({ error: `유튜브 검색 오류: ${msg}` }, 502)
+    console.error('youtube search failed', e instanceof Error ? `${e.name}: ${e.message}` : String(e))
+    return json({ error: '유튜브 검색에 실패했습니다. 잠시 뒤 다시 시도하거나 영상 주소로 등록해 주세요.' }, 502)
   }
 })

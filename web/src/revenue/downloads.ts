@@ -1,7 +1,7 @@
 import { parseDelimited } from "./imports";
 import { validDate } from "./model";
 import { dailyAppIdentity, dailyRevenue, type DailyPlatform } from "./dailyRevenue";
-import type { InstallReport, Platform, RevenueData, StoreDocument } from "./types";
+import type { InstallReport, Platform, RevenueData, RevenueRow, StoreDocument } from "./types";
 
 export function parseInstallReport(doc: StoreDocument): InstallReport {
   const match = /^google-installs:(.+):(20\d{2}-(?:0[1-9]|1[0-2]))$/.exec(doc.key);
@@ -27,9 +27,9 @@ export function mergeInstallReports(existing: InstallReport[] = [], incoming: In
   return [...reports.values()];
 }
 const initialAppTypes = new Set(["1","1F","1T","F1"]);
-export function dailyDownloads(data: RevenueData, date: string, platform: DailyPlatform) {
+export function dailyDownloads(data: RevenueData, date: string, platform: DailyPlatform, rows: RevenueRow[] = data.rows) {
   const stores: Platform[] = platform === "all" ? ["apple","google"] : [platform];
-  const appleRows = dailyRevenue(data,date,"apple").sales;
+  const appleRows = dailyRevenue(data,date,"apple",rows).sales;
   const typedApple = appleRows.filter(row=>!!row.productType);
   const freeRows = typedApple.filter(row=>initialAppTypes.has(row.productType!) && row.gross===0 && row.refunds===0 && row.units>0);
   const reports = (data.installReports||[]).filter(report=>report.period===date.slice(0,7));

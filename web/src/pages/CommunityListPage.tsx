@@ -17,6 +17,7 @@ import { CommunityPostContentIcons } from '../components/community/CommunityPost
 
 function fmtListDate(iso: string) {
   const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
   const now = new Date()
   const sameDay =
     d.getFullYear() === now.getFullYear() &&
@@ -67,6 +68,7 @@ function PaginationBar({
       <button
         type="button"
         disabled={page <= 1}
+        aria-label="이전 쪽"
         onClick={() => onPage(page - 1)}
         className="min-w-[2rem] rounded border border-border-subtle bg-surface-raised px-2 py-1 text-xs font-semibold text-text-secondary disabled:opacity-40 hover:bg-green-light/30"
       >
@@ -116,6 +118,7 @@ function PaginationBar({
       <button
         type="button"
         disabled={page >= pageCount}
+        aria-label="다음 쪽"
         onClick={() => onPage(page + 1)}
         className="min-w-[2rem] rounded border border-border-subtle bg-surface-raised px-2 py-1 text-xs font-semibold text-text-secondary disabled:opacity-40 hover:bg-green-light/30"
       >
@@ -164,6 +167,7 @@ export default function CommunityListPage() {
               key={t.id}
               type="button"
               onClick={() => board.setTab(t.id)}
+              aria-pressed={board.tab === t.id}
               className={`rounded px-3 py-1.5 text-sm font-semibold transition-colors ${
                 board.tab === t.id
                   ? 'bg-green-accent text-on-accent'
@@ -175,7 +179,7 @@ export default function CommunityListPage() {
           ))}
         </div>
         {board.tab === 'concept' ? (
-          <p className="border-b border-border-muted/60 bg-sky-50/40 px-3 py-1.5 text-[11px] text-sky-900/80">
+          <p className="border-b border-border-muted/60 bg-sky-50/40 px-3 py-1.5 text-[11px] text-sky-900/80 dark:bg-sky-500/10 dark:text-sky-200/80">
             {conceptCriteriaText()}인 글만 표시됩니다.
           </p>
         ) : null}
@@ -237,7 +241,14 @@ export default function CommunityListPage() {
               ) : board.error ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-8 text-center text-danger">
-                    {board.error}
+                    <p>{board.error}</p>
+                    <button
+                      type="button"
+                      onClick={() => void board.refresh()}
+                      className="mt-3 rounded border border-border-subtle bg-surface-raised px-3 py-1 text-xs font-semibold text-text-secondary"
+                    >
+                      다시 불러오기
+                    </button>
                   </td>
                 </tr>
               ) : board.items.length === 0 ? (
@@ -251,12 +262,16 @@ export default function CommunityListPage() {
                   <tr
                     key={p.id}
                     className={`border-b border-border-muted/80 transition-colors hover:bg-green-light/15 ${
-                      p.isNotice ? 'bg-amber-50/60' : isConceptPost(p) ? 'bg-sky-50/40' : ''
+                      p.isNotice
+                        ? 'bg-amber-50/60 dark:bg-amber-500/10'
+                        : isConceptPost(p)
+                          ? 'bg-sky-50/40 dark:bg-sky-500/10'
+                          : ''
                     }`}
                   >
                     <td className="px-2 py-2.5 text-center text-xs tabular-nums text-text-soft">
                       {p.isNotice ? (
-                        <span className="font-bold text-amber-700">공지</span>
+                        <span className="font-bold text-amber-700 dark:text-amber-300">공지</span>
                       ) : (
                         (p.listNumber ?? '—')
                       )}

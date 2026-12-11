@@ -48,3 +48,18 @@ describe("payout calendar evidence", () => {
     expect(build([row("final")], [payout({ receivedDate: "2026-11-05", received: 7000 })])).toEqual([]);
   });
 });
+
+describe("upcoming payout window", () => {
+  it("starts on the local calendar day, not the UTC day", async () => {
+    const { vi } = await import("vitest");
+    const { upcomingInDays } = await import("./payoutCalendar");
+    vi.useFakeTimers();
+    // 08:30 in Korea is still the previous day in UTC.
+    vi.setSystemTime(new Date(2026, 9, 5, 8, 30));
+    try {
+      const events = [{ id: "x", date: "2026-10-04", title: "", platform: "google" as const, amount: 1, note: "", kind: "expected" as const, month: "2026-09" },
+        { id: "y", date: "2026-10-05", title: "", platform: "google" as const, amount: 1, note: "", kind: "expected" as const, month: "2026-09" }];
+      expect(upcomingInDays(events, 14).map((event) => event.id)).toEqual(["y"]);
+    } finally { vi.useRealTimers(); }
+  });
+});

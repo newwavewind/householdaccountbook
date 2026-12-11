@@ -59,3 +59,20 @@ test('live grant checks admit linked refresh only and revoke access on missing g
     assert.equal((await authenticateRevenueRequest(req('POST','/api/app-revenue/sync'),'local')).ok,false)
   } finally {globalThis.fetch=originalFetch;for(const key of keys) {if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key]}}
 })
+
+test('an unreachable Supabase Auth answers 503, while a rejected token still asks to sign in again', async () => {
+  const keys=['SUPABASE_URL','SUPABASE_ANON_KEY']
+  const old=Object.fromEntries(keys.map(k=>[k,process.env[k]])),originalFetch=globalThis.fetch
+  try {
+    Object.assign(process.env,{SUPABASE_URL:'https://test.supabase.co',SUPABASE_ANON_KEY:'test'})
+    const req={method:'GET',url:'/api/app-revenue/status',headers:{authorization:'Bearer test-token'}} as any
+    globalThis.fetch=async()=>{throw new TypeError('fetch failed')}
+    const down=await authenticateRevenueRequest(req,'')
+    assert.equal(down.ok,false)
+    if(!down.ok) { assert.equal(down.status,503); assert.match(down.error,/연결하지 못했습니다/) }
+    globalThis.fetch=async()=>new Response(JSON.stringify({code:401,error_code:'bad_jwt',msg:'invalid JWT'}),{status:401,headers:{'Content-Type':'application/json'}})
+    const rejected=await authenticateRevenueRequest(req,'')
+    assert.equal(rejected.ok,false)
+    if(!rejected.ok) assert.equal(rejected.status,401)
+  } finally {globalThis.fetch=originalFetch;for(const key of keys) {if(old[key]===undefined)delete process.env[key];else process.env[key]=old[key]}}
+})

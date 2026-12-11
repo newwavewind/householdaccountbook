@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { money, monthLabel, platformName } from "./model";
+import { localDate, money, monthLabel, platformName } from "./model";
 import { detectAnomalies, type Anomaly } from "./anomalies";
 import {
   buildMonthCloseChecklist,
@@ -42,8 +42,9 @@ export function RevenueInsights({
   const [{ from, to }] = useState(() => {
     const now = Date.now();
     return {
-      from: new Date(now).toISOString().slice(0, 10),
-      to: new Date(now + 45 * 86400000).toISOString().slice(0, 10),
+      // Local calendar dates: UTC would show yesterday's schedule before 9 a.m. in Korea.
+      from: localDate(new Date(now)),
+      to: localDate(new Date(now + 45 * 86400000)),
     };
   });
   const cal = buildPayoutCalendar(data, from, to);

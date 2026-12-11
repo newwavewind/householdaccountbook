@@ -12,7 +12,17 @@
 import { DurableObject, env } from 'cloudflare:workers'
 import { handleAsNodeRequest } from 'cloudflare:node'
 import reportBundle from '../server/data/google-report-bundle.json'
-import { executeSyncJob, revenueApp, setRevenueSyncScheduler, type RevenueSyncTask } from '../server/dist/revenueServer.js'
+import {
+  executeSyncJob,
+  finalizeInterruptedJob,
+  forgetMemoryJob,
+  revenueApp,
+  setRevenueHeldJobSource,
+  setRevenueSyncScheduler,
+  type RevenueJob,
+  type RevenueSyncOutcome,
+  type RevenueSyncTask,
+} from '../server/dist/revenueServer.js'
 
 type Env = {
   ASSETS: Fetcher
@@ -25,10 +35,34 @@ type Env = {
 const PORT = 8080
 revenueApp.listen(PORT)
 
-setRevenueSyncScheduler(async (task) => {
+/** The alarm may run 15 minutes; stop collecting at 13 so the result is saved before the host cuts it off. */
+const JOB_BUDGET_MS = 13 * 60_000
+/** A result the alarm could not save waits this long for a poll to pick it up. */
+const HELD_TTL_MS = 2 * 60 * 60_000
+/** Keep each stored value well under the per-value limit; report text can be several MB. */
+const HELD_CHUNK_CHARS = 256 * 1024
+
+function jobStub(id: string) {
   const ns = (env as unknown as Env).REVENUE_JOBS
-  const stub = ns.get(ns.idFromName(task.job.id))
-  await stub.start(JSON.parse(JSON.stringify(task)) as RevenueSyncTask)
+  return ns.get(ns.idFromName(id))
+}
+
+function errorText(e: unknown) {
+  return e instanceof Error ? `${e.name}: ${e.message}` : String(e)
+}
+
+setRevenueSyncScheduler(async (task) => {
+  await jobStub(task.job.id).start(JSON.parse(JSON.stringify(task)) as RevenueSyncTask)
+})
+
+setRevenueHeldJobSource({
+  async read(id) {
+    const text = await jobStub(id).heldResult()
+    return text ? (JSON.parse(text) as RevenueJob) : null
+  },
+  async drop(id) {
+    await jobStub(id).dropHeldResult()
+  },
 })
 
 export class RevenueSyncJob extends DurableObject {
@@ -37,21 +71,95 @@ export class RevenueSyncJob extends DurableObject {
     await this.ctx.storage.setAlarm(Date.now())
   }
 
-  async alarm(): Promise<void> {
-    const task = await this.ctx.storage.get<RevenueSyncTask>('task')
-    // Remove first: like Vercel's single run, a killed job is not retried (it goes stale after 20 min).
+  /** Finished result whose Supabase write failed (for example the user's session expired mid-run). */
+  async heldResult(): Promise<string | null> {
+    const count = await this.ctx.storage.get<number>('held:count')
+    if (!count) return null
+    const keys = Array.from({ length: count }, (_, i) => `held:${i}`)
+    const parts = new Map<string, string>()
+    // get() takes at most 128 keys per call.
+    for (let i = 0; i < keys.length; i += 120) {
+      for (const [key, value] of await this.ctx.storage.get<string>(keys.slice(i, i + 120))) parts.set(key, value)
+    }
+    if (parts.size !== count) return null
+    return keys.map((key) => parts.get(key) ?? '').join('')
+  }
+
+  async dropHeldResult(): Promise<void> {
+    if (await this.ctx.storage.get('task')) return
+    await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
-    if (!task) return
+  }
+
+  private async holdResult(outcome: RevenueSyncOutcome) {
+    const text = JSON.stringify(outcome.job)
+    const names: string[] = []
+    const entries: Record<string, string> = {}
+    for (let i = 0; i < text.length; i += HELD_CHUNK_CHARS) {
+      const name = `held:${names.length}`
+      names.push(name)
+      entries[name] = text.slice(i, i + HELD_CHUNK_CHARS)
+    }
+    // put() takes at most 128 keys per call.
+    for (let i = 0; i < names.length; i += 120) {
+      await this.ctx.storage.put(Object.fromEntries(names.slice(i, i + 120).map((name) => [name, entries[name]])))
+    }
+    await this.ctx.storage.put({ 'held:count': names.length, 'held:at': Date.now() })
+    await this.ctx.storage.setAlarm(Date.now() + HELD_TTL_MS)
+    console.error('revenue sync result held for polling', outcome.job.id, `chunks=${names.length}`)
+  }
+
+  async alarm(info?: { retryCount: number; isRetry: boolean }): Promise<void> {
+    const storage = this.ctx.storage
+    const task = await storage.get<RevenueSyncTask>('task')
+    if (!task) {
+      // Cleanup alarm for a held result nobody picked up.
+      const heldAt = await storage.get<number>('held:at')
+      if (heldAt && Date.now() - heldAt < HELD_TTL_MS) await storage.setAlarm(heldAt + HELD_TTL_MS)
+      else await storage.deleteAll()
+      return
+    }
+    // The marker is written only once a run has really started. Finding it means that run was cut off
+    // (deploy, restart, crash) and Cloudflare is retrying the alarm: close the job so polling never
+    // waits on it, instead of starting the whole sync again.
+    const interrupted = Boolean(await storage.get('running'))
+    let outcome: RevenueSyncOutcome | null = null
     try {
-      await executeSyncJob(task)
-      console.log('revenue sync finished', task.job.id, task.job.state, `errors=${task.job.errors.length}`)
+      if (interrupted) {
+        console.error('revenue sync interrupted, closing', task.job.id, `retry=${info?.retryCount ?? 0}`)
+        outcome = await finalizeInterruptedJob(task)
+      } else {
+        await storage.put('running', Date.now())
+        outcome = await executeSyncJob(task, { budgetMs: JOB_BUDGET_MS })
+        console.log('revenue sync finished', task.job.id, outcome.job.state, `errors=${outcome.job.errors.length}`, `saved=${outcome.persisted}`)
+      }
     } catch (e) {
-      console.error('revenue sync failed', task.job.id, e instanceof Error ? e.message : e)
+      console.error('revenue sync failed', task.job.id, errorText(e))
+    }
+    try {
+      await storage.delete(['task', 'running'])
+      if (outcome && !outcome.persisted) await this.holdResult(outcome)
+    } catch (e) {
+      console.error('revenue sync cleanup failed', task.job.id, errorText(e))
+    } finally {
+      forgetMemoryJob(task.job.id)
     }
   }
 }
 
 const NOT_FOUND_BODY = 'The page could not be found\n\nNOT_FOUND\n'
+
+async function revenueApi(request: Request): Promise<Response> {
+  try {
+    return await handleAsNodeRequest(PORT, request)
+  } catch (e) {
+    console.error('revenue api bridge failed', new URL(request.url).pathname, errorText(e))
+    return Response.json(
+      { error: '수익 동기화 서버에서 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.' },
+      { status: 500, headers: { 'Cache-Control': 'no-store' } },
+    )
+  }
+}
 
 export default {
   async fetch(request: Request, workerEnv: Env): Promise<Response> {
@@ -60,10 +168,10 @@ export default {
       if (url.pathname === '/api/app-revenue') {
         // vercel.json rewrite: /api/app-revenue -> /api/app-revenue/status
         url.pathname = '/api/app-revenue/status'
-        return handleAsNodeRequest(PORT, new Request(url, request))
+        return revenueApi(new Request(url, request))
       }
       if (/^\/api\/app-revenue\/[^/]+$/.test(url.pathname)) {
-        return handleAsNodeRequest(PORT, request)
+        return revenueApi(request)
       }
       return new Response(NOT_FOUND_BODY, {
         status: 404,

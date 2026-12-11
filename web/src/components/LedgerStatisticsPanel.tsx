@@ -49,12 +49,13 @@ function DonutChart({
     )
   }
 
-  let offset = 0
-  const arcs = segments.map((seg) => {
-    const pct = seg.value / total
-    const dash = pct * DONUT_C
+  const dashes = segments.map((seg) => (seg.value / total) * DONUT_C)
+  const arcs = segments.map((seg, i) => {
+    const dash = dashes[i]!
     const gap = DONUT_C - dash
-    const el = (
+    // 앞 조각들 길이의 합만큼 밀어서 이어 그림
+    const offset = dashes.slice(0, i).reduce((s, d) => s + d, 0)
+    return (
       <circle
         key={seg.id}
         cx="50"
@@ -70,8 +71,6 @@ function DonutChart({
         className="transition-all duration-500"
       />
     )
-    offset += dash
-    return el
   })
 
   return (
@@ -149,18 +148,20 @@ function DailyExpenseBars({
   daysInMonth,
   peakDay,
   fmtKrw,
+  monthLabel,
 }: {
   dailyExpense: number[]
   daysInMonth: number
   peakDay: { day: number; amount: number } | null
   fmtKrw: Intl.NumberFormat
+  monthLabel: string
 }) {
   const max = Math.max(...dailyExpense, 1)
   const hasAny = dailyExpense.some((v) => v > 0)
   if (!hasAny) {
     return (
       <p className="py-8 text-center text-sm text-text-soft">
-        이번 달 지출이 없어 일별 추이를 표시할 수 없습니다.
+        {monthLabel} 지출이 없어 일별 추이를 표시할 수 없습니다.
       </p>
     )
   }
@@ -464,38 +465,45 @@ export function LedgerStatisticsPanel({
           className="rounded-2xl border border-border-subtle/80 bg-surface-raised p-4 shadow-[var(--shadow-frap-base)]"
         >
           <h3 className="text-sm font-semibold text-text-primary">결제 수단</h3>
-          {stats.cardBrandRows.length > 0 ? (
-            <>
-              <p className="mt-1 text-xs text-text-soft">
-                카드사별 사용량 · 신용·체크카드 결제만 집계
-              </p>
-              <div className="mt-4">
-                <CardBrandBreakdown
-                  rows={stats.cardBrandRows}
-                  cardTotal={stats.cardExpenseTotal}
-                  fmtKrw={fmtKrw}
-                />
-              </div>
-            </>
-          ) : stats.paymentSegments.length === 0 ? (
+          {stats.paymentSegments.length === 0 ? (
             <p className="mt-4 text-sm text-text-soft">지출 결제 수단 정보가 없습니다.</p>
           ) : (
+            // 예전엔 카드 지출이 하나라도 있으면 카드사 표만 보여 현금·이음카드가 빠졌다
             <ul className="mt-4 flex flex-col gap-2">
               {segmentPercents(stats.paymentSegments).map(({ segment, pct }) => (
                 <li
                   key={segment.id}
                   className="flex items-baseline justify-between gap-2 text-sm"
                 >
-                  <span className="font-medium text-text-primary">
+                  <span className="flex min-w-0 items-center gap-2 font-medium text-text-primary">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: segment.color }}
+                      aria-hidden
+                    />
                     {segment.label}
                   </span>
-                  <span className="tabular-nums text-text-soft">
+                  <span className="shrink-0 tabular-nums text-text-soft">
                     {pct}% · {fmtKrw.format(segment.value)}
                   </span>
                 </li>
               ))}
             </ul>
           )}
+          {stats.cardBrandRows.length > 0 ? (
+            <div className="mt-4 border-t border-border-subtle/70 pt-4">
+              <p className="text-xs text-text-soft">
+                카드사별 사용량 · 신용·체크카드 결제만 집계
+              </p>
+              <div className="mt-3">
+                <CardBrandBreakdown
+                  rows={stats.cardBrandRows}
+                  cardTotal={stats.cardExpenseTotal}
+                  fmtKrw={fmtKrw}
+                />
+              </div>
+            </div>
+          ) : null}
         </section>
       </div>
 
@@ -511,6 +519,7 @@ export function LedgerStatisticsPanel({
             daysInMonth={stats.daysInMonth}
             peakDay={stats.peakExpenseDay}
             fmtKrw={fmtKrw}
+            monthLabel={stats.monthLabel}
           />
         </div>
       </section>
@@ -534,7 +543,7 @@ export function LedgerStatisticsPanel({
           </div>
           {stats.peakExpenseDay ? (
             <p className="mt-1 text-xs text-text-soft">
-              이번 달 최다 지출{' '}
+              가장 많이 쓴 날{' '}
               <span className="font-semibold text-semantic-expense">
                 {stats.peakExpenseDay.day}일
               </span>{' '}

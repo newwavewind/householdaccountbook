@@ -25,6 +25,58 @@ import {
   saveDdays,
 } from '../dday/ddayStorage'
 import type { DdayEvent } from '../dday/ddayTypes'
+import { useLedger } from '../hooks/useLedger'
+import { getSupabase, isCloudSyncEnabled } from '../lib/supabaseClient'
+import { ledgerBackendMode } from '../lib/ledgerBackend'
+import { loadDiaryPending } from '../lib/diaryLocalStorage'
+import { parseStickerRemotePayload } from '../calendar/useHouseholdCalendarStickers'
+
+type DiaryBackupData = {
+  memos: Record<string, CalendarDayMemo>
+  ddays: DdayEvent[]
+  stickers: CalendarStickyNote[]
+}
+
+/** 이 기기(로그인 전 저장분 + 아직 못 올린 것) + 클라우드 내용을 모아 백업 */
+async function collectDiaryBackup(
+  householdId: string | null,
+): Promise<{ data: DiaryBackupData; cloudError: string | null }> {
+  let memos = loadCalendarMemos()
+  let ddays = loadDdays()
+  let stickers = loadStickyNotes()
+  let cloudError: string | null = null
+  if (householdId) {
+    const pm = loadDiaryPending('household_calendar_memos', householdId)
+    if (pm != null) memos = mergeMemoMaps(memos, parseMemoMapPayload(pm))
+    const pd = loadDiaryPending('household_ddays', householdId)
+    if (pd != null) ddays = mergeDdayLists(ddays, parseDdaysPayload(pd))
+    const ps = loadDiaryPending('household_calendar_stickers', householdId)
+    if (ps != null) stickers = mergeStickyNotes(stickers, parseStickerRemotePayload(ps))
+
+    const sb = getSupabase()
+    if (!sb) {
+      cloudError = 'Supabase 연결을 만들 수 없어요.'
+    } else {
+      const [m, d, st] = await Promise.all([
+        sb.from('household_calendar_memos').select('payload').eq('id', householdId).maybeSingle(),
+        sb.from('household_ddays').select('payload').eq('id', householdId).maybeSingle(),
+        sb
+          .from('household_calendar_stickers')
+          .select('payload')
+          .eq('id', householdId)
+          .maybeSingle(),
+      ])
+      const err = m.error ?? d.error ?? st.error
+      if (err) cloudError = err.message
+      if (!m.error && m.data) memos = mergeMemoMaps(memos, parseMemoMapPayload(m.data.payload))
+      if (!d.error && d.data) ddays = mergeDdayLists(ddays, parseDdaysPayload(d.data.payload))
+      if (!st.error && st.data) {
+        stickers = mergeStickyNotes(stickers, parseStickerRemotePayload(st.data.payload))
+      }
+    }
+  }
+  return { data: { memos, ddays, stickers }, cloudError }
+}
 
 function mergeStickyNotes(
   a: CalendarStickyNote[],
@@ -120,34 +172,58 @@ export default function DiaryRecoveryPage() {
   const [merge, setMerge] = useState(true)
   const [banner, setBanner] = useState<{ type: 'ok' | 'err'; text: string } | null>(null)
 
-  const exportBackup = useCallback(() => {
-    const bundle = {
-      v: 1,
-      exportedAt: new Date().toISOString(),
-      [CALENDAR_MEMO_STORAGE_KEY]:
-        typeof localStorage !== 'undefined'
-          ? localStorage.getItem(CALENDAR_MEMO_STORAGE_KEY) ?? ''
-          : '',
-      [DDAYS_STORAGE_KEY]:
-        typeof localStorage !== 'undefined' ? localStorage.getItem(DDAYS_STORAGE_KEY) ?? '' : '',
-      [CALENDAR_STICKY_NOTES_KEY]:
-        typeof localStorage !== 'undefined'
-          ? localStorage.getItem(CALENDAR_STICKY_NOTES_KEY) ?? ''
-          : '',
+  const { userId, householdId } = useLedger()
+  const cloudHouseholdId =
+    ledgerBackendMode() === 'supabase' && isCloudSyncEnabled() && userId && householdId
+      ? householdId
+      : null
+  const [exporting, setExporting] = useState(false)
+
+  const exportBackup = useCallback(async () => {
+    setBanner(null)
+    setExporting(true)
+    try {
+      const { data, cloudError } = await collectDiaryBackup(cloudHouseholdId)
+      const bundle = {
+        v: 1,
+        exportedAt: new Date().toISOString(),
+        [CALENDAR_MEMO_STORAGE_KEY]: JSON.stringify(data.memos),
+        [DDAYS_STORAGE_KEY]: JSON.stringify({ events: data.ddays }),
+        [CALENDAR_STICKY_NOTES_KEY]: JSON.stringify(data.stickers),
+      }
+      const blob = new Blob([JSON.stringify(bundle, null, 2)], {
+        type: 'application/json',
+      })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `mj-diary-backup-${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      // 바로 해제하면 일부 브라우저(사파리)에서 내려받기가 취소됨
+      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+      const counts = `일정 ${Object.keys(data.memos).length}일 · 디데이 ${data.ddays.length}건 · 스티커 ${data.stickers.length}장`
+      setBanner(
+        cloudError
+          ? {
+              type: 'err',
+              text: `클라우드 내용을 받지 못해 이 기기에 있는 것만 저장했어요(${counts}). 인터넷을 확인하고 다시 내보내 주세요. (${cloudError})`,
+            }
+          : {
+              type: 'ok',
+              text: `파일을 저장했어요(${counts}). 안전한 곳에 보관해 두세요.`,
+            },
+      )
+    } catch (e) {
+      setBanner({
+        type: 'err',
+        text: `내보내지 못했어요: ${e instanceof Error ? e.message : String(e)}`,
+      })
+    } finally {
+      setExporting(false)
     }
-    const blob = new Blob([JSON.stringify(bundle, null, 2)], {
-      type: 'application/json',
-    })
-    const a = document.createElement('a')
-    a.href = URL.createObjectURL(blob)
-    a.download = `mj-diary-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    URL.revokeObjectURL(a.href)
-    setBanner({
-      type: 'ok',
-      text: '파일을 저장했습니다. 안전한 곳에 보관해 두세요.',
-    })
-  }, [])
+  }, [cloudHouseholdId])
 
   const applyAll = useCallback(() => {
     setBanner(null)
@@ -188,7 +264,9 @@ export default function DiaryRecoveryPage() {
 
       setBanner({
         type: 'ok',
-        text: `저장했습니다: ${parts.join(' · ')} → 다이어리에서 확인하세요. Supabase를 쓰는 경우 로그인·가구 연결 후 잠시 기다리면 동기화됩니다.`,
+        text: `저장했습니다: ${parts.join(' · ')} → 다이어리에서 확인하세요.${
+          cloudHouseholdId ? ' 다이어리 화면을 열면 가구 다이어리에 합쳐 올라갑니다.' : ''
+        }`,
       })
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
@@ -197,7 +275,7 @@ export default function DiaryRecoveryPage() {
         text: `JSON 형식 오류: ${msg}`,
       })
     }
-  }, [bundleText, calendarText, ddayText, stickyText, merge])
+  }, [bundleText, calendarText, ddayText, stickyText, merge, cloudHouseholdId])
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 md:px-6">
@@ -205,16 +283,27 @@ export default function DiaryRecoveryPage() {
         다이어리 데이터 복구
       </h1>
       <p className="mt-2 text-sm text-text-soft">
-        이 브라우저의 <strong className="text-text-primary">localStorage</strong>에만 씁니다.
-        다른 PC·브라우저에 있던 값은 DevTools → Application → Local Storage에서 복사해 아래에
-        붙여 주세요. Supabase에는 달력·디데이가 있을 때 로그인 후 달력 화면에서 자동으로 다시
-        올라갑니다.
+        내보내기는 이 기기와 {cloudHouseholdId ? '클라우드(가구 다이어리)' : '이 브라우저'}에 있는
+        일정·디데이·스티커를 한 파일로 저장합니다. 적용하기는 이 브라우저의{' '}
+        <strong className="text-text-primary">localStorage</strong>에 씁니다. 로그인해 가구에
+        연결되어 있으면 다이어리 화면을 열 때 클라우드 내용과 합쳐 올라갑니다(클라우드에 있는 것은
+        지우지 않습니다). 다른 PC·브라우저에 있던 값은 DevTools → Application → Local Storage에서
+        복사해 아래에 붙여 주세요.
       </p>
 
       <Card className="mt-6 space-y-4 p-5">
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant="primary" onClick={exportBackup}>
-            지금 이 기기 데이터 내보내기 (.json)
+          <Button
+            type="button"
+            variant="primary"
+            disabled={exporting}
+            onClick={() => void exportBackup()}
+          >
+            {exporting
+              ? '모으는 중…'
+              : cloudHouseholdId
+                ? '다이어리 전체 내보내기 (.json)'
+                : '지금 이 기기 데이터 내보내기 (.json)'}
           </Button>
           <Link
             to="/calendar"

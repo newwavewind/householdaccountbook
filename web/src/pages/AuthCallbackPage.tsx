@@ -4,7 +4,7 @@ import { fetchProfileNickname } from '../community/profileNickname'
 import { communityBackendMode } from '../lib/communityBackend'
 import { getCommunitySupabase } from '../lib/communitySupabaseClient'
 import { supabaseAuthV1CallbackUrl } from '../lib/supabaseOAuthProbe'
-import { oauthCallbackFullUrl } from '../lib/appUrls'
+import { oauthCallbackFullUrl, takeAuthReturnPath } from '../lib/appUrls'
 import { Card } from '../components/ui/Card'
 import { Button } from '../components/ui/Button'
 
@@ -88,6 +88,9 @@ export default function AuthCallbackPage() {
   const [status, setStatus] = useState<'loading' | 'error' | 'ok'>('loading')
   const [msg, setMsg] = useState('로그인 처리 중입니다…')
   const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // 로그인 버튼을 누른 화면(없으면 커뮤니티). 한 번만 꺼낸다.
+  const [returnTo] = useState(() => takeAuthReturnPath())
+  const doneTarget = returnTo ?? '/community'
 
   useEffect(() => {
     let cancelled = false
@@ -218,15 +221,26 @@ export default function AuthCallbackPage() {
         } catch {
           /* ignore */
         }
-        const nickname = await fetchProfileNickname(session.user.id)
-        const next = nickname ? '/community' : '/settings/account'
+        // 프로필을 못 읽어도 로그인은 된 것이므로 닉네임 화면으로 보낸다
+        const nickname = await fetchProfileNickname(session.user.id).catch(() => null)
+        if (cancelled) return
+        const next = nickname ? doneTarget : '/settings/account'
         setStatus('ok')
         setMsg(
           nickname
             ? '로그인에 성공했습니다. 잠시 후 이동합니다.'
             : '닉네임을 정하면 커뮤니티를 이용할 수 있어요.',
         )
-        scheduleRedirect(600, next)
+        if (nickname) scheduleRedirect(600, next)
+        else {
+          if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current)
+          redirectTimerRef.current = setTimeout(() => {
+            redirectTimerRef.current = null
+            if (!cancelled) {
+              nav(next, { replace: true, state: returnTo ? { from: returnTo } : undefined })
+            }
+          }, 600)
+        }
       } catch (e) {
         if (cancelled) return
         setStatus('error')
@@ -244,7 +258,7 @@ export default function AuthCallbackPage() {
         redirectTimerRef.current = null
       }
     }
-  }, [nav])
+  }, [nav, doneTarget, returnTo])
 
   return (
     <main className="mx-auto flex min-h-[70dvh] max-w-lg flex-col justify-center bg-gradient-to-b from-auth-gradient-from to-neutral-warm px-4 py-16">
@@ -283,9 +297,9 @@ export default function AuthCallbackPage() {
             type="button"
             variant="outlined"
             className="mt-6 !text-xs"
-            onClick={() => nav('/community', { replace: true })}
+            onClick={() => nav(doneTarget, { replace: true })}
           >
-            커뮤니티로 바로 가기
+            {returnTo ? '보던 화면으로 바로 가기' : '커뮤니티로 바로 가기'}
           </Button>
         ) : null}
       </Card>

@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { SettingsSectionHeader } from '../components/settings/SettingsSectionHeader'
-import { useMemoDefaults } from '../memo/MemoDefaultsContext'
+import { useMemoDefaults } from '../memo/memoDefaultsContextObject'
 import {
   CALENDAR_FONT_SIZES,
   CALENDAR_RICH_FONTS,
@@ -42,6 +42,7 @@ export default function AppearanceSettingsPage() {
                 <button
                   key={f.label}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => patchDefaults({ fontFamily: f.value })}
                   className={`rounded-lg border px-3 py-2.5 text-left text-sm transition-colors ${
                     selected
@@ -74,6 +75,7 @@ export default function AppearanceSettingsPage() {
                 <button
                   key={s.label}
                   type="button"
+                  aria-pressed={selected}
                   onClick={() => patchDefaults({ fontSize: s.value })}
                   className={`rounded-full border px-4 py-2 text-sm font-semibold transition-colors ${
                     selected

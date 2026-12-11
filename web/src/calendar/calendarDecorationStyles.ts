@@ -15,9 +15,8 @@ export function isCalendarPhotoDeco(deco: CalendarDecoration): boolean {
   return hasCalendarPhoto(deco)
 }
 
-export function calendarDecorationHostStyle(
-  _deco: CalendarDecoration,
-): CSSProperties | undefined {
+/** 꾸미기 색 변수 (지금은 사진과 상관없이 같은 값) */
+export function calendarDecorationHostStyle(): CSSProperties | undefined {
   return {
     ['--calendar-deco-bg-rgb' as string]: '248, 245, 238',
     ['--calendar-deco-bg-gradient' as string]: 'none',
@@ -45,7 +44,7 @@ export function zonePhotoLayerStyle(
   const x = Math.max(0, Math.min(100, zone.positionX))
   const y = Math.max(0, Math.min(100, zone.positionY))
   return {
-    backgroundImage: `url(${zone.imageUrl})`,
+    backgroundImage: `url(${JSON.stringify(zone.imageUrl)})`,
     backgroundSize: contain ? 'min(92%, 100%) auto' : 'cover',
     backgroundPosition: `${x}% ${y}%`,
     backgroundRepeat: 'no-repeat',
@@ -66,4 +65,11 @@ export function zonePhotoActive(
   zoneId: CalendarPhotoZone,
 ): boolean {
   return zoneHasPhoto(deco.zones[zoneId])
+}
+
+/** 사진 꾸미기가 켜진 영역 바깥 틀 class */
+export function calendarDecoHostClass(decorated: boolean): string {
+  return decorated
+    ? 'calendar-deco-host calendar-deco-host--active relative overflow-hidden'
+    : ''
 }

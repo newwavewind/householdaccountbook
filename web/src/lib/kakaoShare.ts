@@ -19,15 +19,23 @@ function loadKakaoSdk(): Promise<void> {
   }
   if (window.Kakao) return Promise.resolve()
   if (sdkPromise) return sdkPromise
-  sdkPromise = new Promise((resolve, reject) => {
+  const p = new Promise<void>((resolve, reject) => {
     const s = document.createElement('script')
     s.src = SDK_SRC
     s.async = true
     s.onload = () => resolve()
-    s.onerror = () => reject(new Error('카카오 SDK를 불러오지 못했습니다.'))
+    s.onerror = () => {
+      s.remove()
+      reject(new Error('카카오 SDK를 불러오지 못했습니다.'))
+    }
     document.head.appendChild(s)
+  }).catch((e: unknown) => {
+    // 실패한 약속을 남겨 두면 네트워크가 돌아와도 다시 시도하지 못한다
+    sdkPromise = null
+    throw e
   })
-  return sdkPromise
+  sdkPromise = p
+  return p
 }
 
 function appSiteUrl(): string {
@@ -52,20 +60,24 @@ export async function shareTextToKakaoOrFallback(raw: string): Promise<void> {
   const jsKey = (import.meta.env.VITE_KAKAO_JAVASCRIPT_KEY as string | undefined)?.trim()
 
   if (jsKey) {
-    await loadKakaoSdk()
-    const K = window.Kakao
-    if (!K) throw new Error('Kakao SDK 없음')
-    if (!K.isInitialized()) K.init(jsKey)
-    const linkUrl = appSiteUrl()
-    K.Share.sendDefault({
-      objectType: 'text',
-      text: clipped,
-      link: {
-        mobileWebUrl: linkUrl,
-        webUrl: linkUrl,
-      },
-    })
-    return
+    try {
+      await loadKakaoSdk()
+      const K = window.Kakao
+      if (!K) throw new Error('Kakao SDK 없음')
+      if (!K.isInitialized()) K.init(jsKey)
+      const linkUrl = appSiteUrl()
+      K.Share.sendDefault({
+        objectType: 'text',
+        text: clipped,
+        link: {
+          mobileWebUrl: linkUrl,
+          webUrl: linkUrl,
+        },
+      })
+      return
+    } catch {
+      // 카카오 SDK 를 못 받으면(광고 차단·네트워크) 아래 휴대폰 공유·복사로 넘어간다
+    }
   }
 
   if (typeof navigator !== 'undefined' && navigator.share) {
@@ -83,18 +95,12 @@ export async function shareTextToKakaoOrFallback(raw: string): Promise<void> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(clipped)
-      window.alert(
-        '카카오 JavaScript 키가 없어 클립보드에 복사했습니다.\n' +
-          '배포 시 .env에 VITE_KAKAO_JAVASCRIPT_KEY를 넣으면 카카오톡으로 바로 공유됩니다.',
-      )
+      window.alert('내용을 복사했습니다. 카카오톡 대화방에 붙여 넣어 보내 주세요.')
       return
     }
   } catch {
     /* fall through */
   }
 
-  window.alert(
-    '카카오톡 공유를 쓰려면 Kakao Developers에서 앱을 만든 뒤, ' +
-      'JavaScript 키를 VITE_KAKAO_JAVASCRIPT_KEY로 설정하고 사이트 도메인을 등록해 주세요.',
-  )
+  window.prompt('이 브라우저에서는 바로 공유할 수 없습니다. 아래 내용을 복사해 보내 주세요.', clipped)
 }

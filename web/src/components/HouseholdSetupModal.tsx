@@ -50,21 +50,30 @@ export default function HouseholdSetupModal() {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-      <div className="w-full max-w-sm rounded-2xl bg-surface-raised shadow-2xl">
+      <div
+        role="dialog"
+        aria-modal
+        aria-labelledby="household-setup-title"
+        className="w-full max-w-sm rounded-2xl bg-surface-raised shadow-2xl"
+      >
         <div className="p-6">
-          <h2 className="text-lg font-bold text-gray-900">가계부 가구 설정</h2>
+          <h2 id="household-setup-title" className="text-lg font-bold text-gray-900">가계부 가구 설정</h2>
           <p className="mt-1 text-sm text-gray-500">
             가족과 가계부를 공유하려면 가구를 만들거나 기존 가구 코드로 참여하세요.
           </p>
 
           <div className="mt-5 flex rounded-xl bg-gray-100 p-1">
             <button
+              type="button"
+              aria-pressed={tab === 'create'}
               className={`flex-1 rounded-lg py-2 text-sm font-medium transition-colors ${tab === 'create' ? 'bg-surface-raised text-gray-900 shadow-sm' : 'text-gray-500'}`}
               onClick={() => { setTab('create'); setError(null) }}
             >
               새 가구 만들기
             </button>
             <button
+              type="button"
+              aria-pressed={tab === 'join'}
               className={`flex-1 rounded-lg py-2 text-sm font-medium transition-colors ${tab === 'join' ? 'bg-surface-raised text-gray-900 shadow-sm' : 'text-gray-500'}`}
               onClick={() => { setTab('join'); setError(null) }}
             >
@@ -79,6 +88,7 @@ export default function HouseholdSetupModal() {
                 아내(남편)에게 코드를 공유하면 함께 가계부를 볼 수 있습니다.
               </p>
               <button
+                type="button"
                 onClick={handleCreate}
                 disabled={loading}
                 className="mt-4 w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
@@ -91,13 +101,17 @@ export default function HouseholdSetupModal() {
               <p className="text-sm text-gray-600">가족에게 받은 6자리 코드를 입력하세요.</p>
               <input
                 type="text"
+                aria-label="가족 코드 6자리"
+                autoCapitalize="characters"
+                autoComplete="off"
                 maxLength={6}
                 placeholder="예: A3K9PQ"
                 value={code}
-                onChange={(e) => setCode(e.target.value.toUpperCase())}
+                onChange={(e) => setCode(e.target.value.replace(/\s/g, '').toUpperCase())}
                 className="mt-3 w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-3 text-center text-lg font-bold tracking-[0.3em] uppercase outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-200"
               />
               <button
+                type="button"
                 onClick={handleJoin}
                 disabled={loading || code.length < 6}
                 className="mt-3 w-full rounded-xl bg-emerald-600 py-3 text-sm font-semibold text-white disabled:opacity-50 active:bg-emerald-700"
@@ -108,7 +122,7 @@ export default function HouseholdSetupModal() {
           )}
 
           {error && (
-            <p className="mt-3 text-center text-sm text-red-500">{error}</p>
+            <p className="mt-3 text-center text-sm text-red-500" role="alert">{error}</p>
           )}
         </div>
       </div>

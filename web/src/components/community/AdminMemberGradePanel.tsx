@@ -21,6 +21,10 @@ export function AdminMemberGradePanel({ repo }: Props) {
       setMsg('사용자 UUID를 입력하세요.')
       return
     }
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      setMsg('UUID 형식이 아닙니다. 예: 1b2c3d4e-0000-0000-0000-123456789abc')
+      return
+    }
     setBusy(true)
     setMsg(null)
     try {
@@ -45,6 +49,8 @@ export function AdminMemberGradePanel({ repo }: Props) {
           사용자 ID (profiles.id)
           <input
             value={userId}
+            autoComplete="off"
+            spellCheck={false}
             onChange={(e) => setUserId(e.target.value)}
             className="rounded border border-input-border px-2 py-1.5 text-sm text-text-primary"
             placeholder="uuid"
@@ -55,7 +61,7 @@ export function AdminMemberGradePanel({ repo }: Props) {
           <select
             value={grade}
             onChange={(e) => setGrade(e.target.value)}
-            className="rounded border border-input-border px-2 py-1.5 text-sm"
+            className="rounded border border-input-border bg-surface-raised px-2 py-1.5 text-sm text-text-primary"
           >
             {([0, 1, 2, 3] as const).map((k) => (
               <option key={k} value={String(k)}>
@@ -74,7 +80,11 @@ export function AdminMemberGradePanel({ repo }: Props) {
           {busy ? '저장 중…' : '등급 저장'}
         </Button>
       </div>
-      {msg ? <p className="mt-2 text-xs text-text-secondary">{msg}</p> : null}
+      {msg ? (
+        <p className="mt-2 text-xs text-text-secondary" role="status">
+          {msg}
+        </p>
+      ) : null}
     </Card>
   )
 }

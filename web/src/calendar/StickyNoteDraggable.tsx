@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 
 const DRAG_THRESHOLD_PX = 6
 
@@ -21,8 +21,10 @@ export function StickyNoteDraggable({
   onTap,
   children,
 }: Props) {
-  const [pos, setPos] = useState({ x, y })
+  /** 끄는 동안만 쓰는 위치. 놓으면 부모가 준 x·y 를 그대로 보여 줌 */
+  const [dragPos, setDragPos] = useState({ x, y })
   const [dragging, setDragging] = useState(false)
+  const pos = dragging ? dragPos : { x, y }
   const dragRef = useRef({
     active: false,
     moved: false,
@@ -31,10 +33,6 @@ export function StickyNoteDraggable({
     originX: 0,
     originY: 0,
   })
-
-  useEffect(() => {
-    if (!dragging) setPos({ x, y })
-  }, [x, y, dragging])
 
   const canStartDrag = (target: EventTarget | null) => {
     if (!dragEnabled) return false
@@ -67,6 +65,7 @@ export function StickyNoteDraggable({
       originX: pos.x,
       originY: pos.y,
     }
+    setDragPos({ x: pos.x, y: pos.y })
     setDragging(true)
   }
 
@@ -81,7 +80,7 @@ export function StickyNoteDraggable({
       return
     }
     dragRef.current.moved = true
-    setPos({
+    setDragPos({
       x: dragRef.current.originX + dx,
       y: dragRef.current.originY + dy,
     })
@@ -103,9 +102,10 @@ export function StickyNoteDraggable({
     dragRef.current.active = false
     setDragging(false)
 
+    // 시스템 제스처 등으로 취소되면 제자리로(옮기지도, 펼치지도 않음)
+    if (e.type === 'pointercancel') return
     if (moved) {
       onMove(nextX, nextY)
-      setPos({ x: nextX, y: nextY })
     } else {
       onTap()
     }

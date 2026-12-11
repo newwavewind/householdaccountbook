@@ -42,7 +42,7 @@ export function ledgerStartIso(
   return min
 }
 
-/** 해당 날짜에 지출 거래가 없으면 무지출 (기록이 있는 날만 판정) */
+/** 해당 날짜에 지출 거래가 없으면 무지출 (기록이 없는 날·수입만 있는 날도 무지출) */
 export function isNoSpendDay(rollup: DayRollup | undefined): boolean {
   if (!rollup) return true
   return rollup.expense <= 0
@@ -93,11 +93,11 @@ export function noSpendBannerMessage(
   count: number,
   eligibleDayCount: number,
 ): string {
-  if (eligibleDayCount === 0) return '이번 달 무지출 챌린지'
+  if (eligibleDayCount === 0) return '무지출 챌린지'
   if (count === 0) return '아직 무지출 날이 없어요 — 오늘부터 도전!'
   const pct = Math.round((count / eligibleDayCount) * 100)
   if (count >= 20) return `무지출 ${count}일 · 전설적인 절약 중!`
-  if (count >= 10) return `무지출 ${count}일 · 이번 달 ${pct}% 무지출!`
+  if (count >= 10) return `무지출 ${count}일 · 이 달의 ${pct}%가 무지출!`
   if (count >= 5) return `무지출 ${count}일 · 슬슬 습관이 됐어요`
   return `무지출 ${count}일 · 좋은 출발이에요!`
 }

@@ -29,7 +29,7 @@ async function fetchWithTimeout(
     return await fetch(url, { ...init, signal: controller.signal })
   } catch (e) {
     if (e instanceof Error && e.name === 'AbortError') {
-      throw new Error('\uac80\uc0c9 \uc2dc\uac04\uc774 \ucd08\uacfc\ub418\uc5c8\uc2b5\ub2c8\ub2e4. \uc7a0\uc2dc \ud6c4 \ub2e4\uc2dc \uc2dc\ub3c4\ud574 \uc8fc\uc138\uc694.')
+      throw new Error('검색 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.', { cause: e })
     }
     throw e
   } finally {
@@ -151,7 +151,8 @@ export async function searchYoutubeVideos(query: string): Promise<YoutubeSearchI
     const msg = directErr instanceof Error ? directErr.message : '\uac80\uc0c9 \uc2e4\ud328'
     if (msg.includes('fetch') || msg === 'Failed to fetch' || msg.includes('aborted')) {
       throw new Error(
-        '\uac80\uc0c9 \uc11c\ubc84\uc5d0 \uc5f0\uacb0\ud560 \uc218 \uc5c6\uc2b5\ub2c8\ub2e4. URL \uc785\ub825\uc73c\ub85c \ub4f1\ub85d\ud558\uac70\ub098 \uc7a0\uc2dc \ud6c4 \ub2e4\uc2dc \uc2dc\ub3c4\ud574 \uc8fc\uc138\uc694.',
+        '검색 서버에 연결할 수 없습니다. URL 입력으로 등록하거나 잠시 후 다시 시도해 주세요.',
+        { cause: directErr },
       )
     }
     throw directErr

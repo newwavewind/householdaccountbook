@@ -1,4 +1,4 @@
-﻿import { useMemo } from 'react'
+﻿import { useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { CategoryLabel } from './CategoryLabel'
 import { Button } from './ui/Button'
@@ -32,6 +32,15 @@ export function DayDetailModal({
     return list
   }, [transactions])
 
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
   if (!open || !iso) return null
 
   const title = new Intl.DateTimeFormat('ko-KR', {
@@ -57,11 +66,14 @@ export function DayDetailModal({
       <div
         role="dialog"
         aria-modal
+        aria-labelledby="day-detail-title"
         className="flex max-h-[min(85dvh,32rem)] w-full max-w-lg flex-col rounded-[var(--radius-card)] bg-surface-raised shadow-[var(--shadow-card)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border-b border-border-muted px-5 py-4">
-          <p className="text-base font-semibold text-starbucks-green">{title}</p>
+          <h2 id="day-detail-title" className="!m-0 text-base font-semibold text-starbucks-green">
+            {title}
+          </h2>
           <div className="mt-3 flex flex-wrap gap-3 text-sm">
             <span className="text-semantic-income">
               수입 합계 {fmt.format(incomeSum)}
@@ -72,7 +84,8 @@ export function DayDetailModal({
             </span>
             <span className="text-text-soft">|</span>
             <span className="text-text-soft">
-              순액 {fmt.format(incomeSum - expenseSum)}
+              순액 {incomeSum - expenseSum < 0 ? '−' : ''}
+              {fmt.format(Math.abs(incomeSum - expenseSum))}
             </span>
           </div>
         </div>

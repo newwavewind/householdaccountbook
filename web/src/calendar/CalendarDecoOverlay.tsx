@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { useCalendarDecoration } from './CalendarDecorationContext'
+import { useCalendarDecoration } from './calendarDecorationContextObject'
 import type { CalendarPhotoZone } from './calendarDecorationStorage'
 import type { CalendarDecoStrength } from './calendarDecorationStyles'
 
@@ -30,11 +30,6 @@ export function CalendarDecoOverlay({
   )
 }
 
-export function calendarDecoHostClass(decorated: boolean): string {
-  return decorated
-    ? 'calendar-deco-host calendar-deco-host--active relative overflow-hidden'
-    : ''
-}
 
 /** 일정 상세 헤더·본문·툴바 — 사진 위 반투명 스크림 */
 export function CalendarDetailDecoBand({

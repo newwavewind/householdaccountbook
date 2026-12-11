@@ -13,11 +13,12 @@ export function dailyDates(month: string, today: string) {
   if (!/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) return [];
   return Array.from({ length: new Date(Date.UTC(Number(month.slice(0,4)), Number(month.slice(5)), 0)).getUTCDate() }, (_, i) => `${month}-${String(i+1).padStart(2,"0")}`).filter(date => date <= today);
 }
-export function dailyRevenue(data: RevenueData, date: string, platform: DailyPlatform = "all") {
+/** `rows` narrows the records (an app filter or one month's rows); `data` still supplies exchange rates. */
+export function dailyRevenue(data: RevenueData, date: string, platform: DailyPlatform = "all", rows: RevenueRow[] = data.rows) {
   const selectedStores = platform === "all" ? stores : [platform];
-  const sales = selectRevenueRows(data.rows.filter(row => isDailySale(row) && row.date === date && selectedStores.includes(row.platform))).rows;
-  const finalGoogle = data.rows.filter(row => row.platform === "google" && row.period === date.slice(0,7) && row.basis === "settled" && reportSource(row) === "google-earnings");
-  const googleCoverage = finalGoogle.length ? summarizePeriodCoverage(data, date.slice(0,7), data.rows, ["google"]).perPlatform.google : undefined;
+  const sales = selectRevenueRows(rows.filter(row => isDailySale(row) && row.date === date && selectedStores.includes(row.platform))).rows;
+  const finalGoogle = rows.filter(row => row.platform === "google" && row.period === date.slice(0,7) && row.basis === "settled" && reportSource(row) === "google-earnings");
+  const googleCoverage = finalGoogle.length ? summarizePeriodCoverage(data, date.slice(0,7), rows, ["google"]).perPlatform.google : undefined;
   const googleIncome = finalGoogle.length ? finalGoogle.filter(row => row.date === date && (!row.endDate || row.endDate === row.date)) : sales.filter(row => row.platform === "google");
   const income = selectedStores.flatMap(store => store === "apple" ? sales.filter(row => row.platform === "apple") : googleIncome);
   const salesTotals = summarize(sales, data), incomeTotals = summarize(income, data);
@@ -47,9 +48,9 @@ export function summarizeDailyMonth(days: ReturnType<typeof dailyRevenue>[]) {
 }
 
 /** Month cards use full calendar sales reports when available; daily cells never receive allocations. */
-export function summarizeCalendarMonth(data: RevenueData, month: string, platform: DailyPlatform, today: string) {
+export function summarizeCalendarMonth(data: RevenueData, month: string, platform: DailyPlatform, today: string, rows: RevenueRow[] = data.rows) {
   const selectedStores = platform === "all" ? stores : [platform];
-  const scoped = data.rows.filter(row => selectedStores.includes(row.platform));
+  const scoped = rows.filter(row => selectedStores.includes(row.platform));
   const salesRows = selectRevenueRows(scoped.filter(row => row.period === month &&
     (isAppleMonthly(row) || (isDailySale(row) && row.date <= today))), "estimate").rows;
   const googleFinal = scoped.filter(row => row.platform === "google" && row.period === month && row.basis === "settled" && reportSource(row) === "google-earnings");

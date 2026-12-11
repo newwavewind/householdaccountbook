@@ -78,31 +78,30 @@ export function CalendarEventMemoTintPicker({
     ? 'border-white/25'
     : 'border-black/15 dark:border-white/15'
 
-  const reposition = () => {
-    const btn = btnRef.current
-    const menu = menuRef.current
-    if (!btn || !menu) return
-    const anchor = btn.getBoundingClientRect()
-    const { top, left } = clampPanelPosition(
-      anchor,
-      menu.offsetWidth || PANEL_WIDTH,
-      menu.offsetHeight,
-      menuAlign,
-    )
-    setPanelStyle({
-      position: 'fixed',
-      top,
-      left,
-      width: PANEL_WIDTH,
-      zIndex: PANEL_Z,
-      visibility: 'visible',
-    })
-  }
+  // 닫히면 위치를 지워 다음에 열 때 옛 자리에 잠깐 보이지 않게 (렌더 중 맞춤)
+  if (!open && panelStyle) setPanelStyle(null)
 
   useLayoutEffect(() => {
-    if (!open) {
-      setPanelStyle(null)
-      return
+    if (!open) return
+    const reposition = () => {
+      const btn = btnRef.current
+      const menu = menuRef.current
+      if (!btn || !menu) return
+      const anchor = btn.getBoundingClientRect()
+      const { top, left } = clampPanelPosition(
+        anchor,
+        menu.offsetWidth || PANEL_WIDTH,
+        menu.offsetHeight,
+        menuAlign,
+      )
+      setPanelStyle({
+        position: 'fixed',
+        top,
+        left,
+        width: PANEL_WIDTH,
+        zIndex: PANEL_Z,
+        visibility: 'visible',
+      })
     }
     reposition()
     const raf = requestAnimationFrame(reposition)

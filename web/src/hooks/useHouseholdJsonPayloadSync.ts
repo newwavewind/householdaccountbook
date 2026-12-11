@@ -1,267 +1,129 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { useLedger } from './useLedger'
 import { getSupabase, isCloudSyncEnabled } from '../lib/supabaseClient'
 import { ledgerBackendMode } from '../lib/ledgerBackend'
+import {
+  DiarySyncController,
+  type DiarySyncBackend,
+  type DiarySyncConfig,
+  type HouseholdCloudStatus,
+  type HouseholdJsonTable,
+} from '../calendar/diarySyncController'
 
-export type HouseholdCloudStatus = 'off' | 'loading' | 'ready' | 'error'
+export type { HouseholdCloudStatus, HouseholdJsonTable }
 
-function isRetriableSchemaError(message: string): boolean {
-  return (
-    message.includes('schema cache') ||
-    message.includes('Could not find the table')
-  )
+function channelSuffix(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID().slice(0, 8)
+  }
+  return Math.random().toString(36).slice(2, 10)
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((r) => setTimeout(r, ms))
-}
-
-export type HouseholdJsonTable =
-  | 'household_calendar_memos'
-  | 'household_ddays'
-  | 'household_calendar_stickers'
-
-type SyncOptions<T> = {
-  table: HouseholdJsonTable
-  channelPrefix: string
-  loadLocal: () => T
-  saveLocal: (value: T) => void
-  parseRemotePayload: (raw: unknown) => T
-  toRemotePayload: (value: T) => unknown
-  merge: (remote: T, local: T) => T
-  isEmpty: (value: T) => boolean
-  /** localStorage 변경 감지용 (비동기 탭) */
-  storageKey?: string
+/** Supabase 표 하나(id = 가구 id, payload jsonb, updated_at) */
+export function supabaseDiaryBackend(
+  sb: SupabaseClient,
+  channelPrefix: string,
+): DiarySyncBackend {
+  return {
+    async fetchRow(table, id) {
+      const { data, error } = await sb
+        .from(table)
+        .select('payload, updated_at')
+        .eq('id', id)
+        .maybeSingle()
+      if (error) return { row: null, error: error.message }
+      if (!data) return { row: null, error: null }
+      const d = data as { payload: unknown; updated_at: string | null }
+      return { row: { payload: d.payload, updated_at: d.updated_at ?? null }, error: null }
+    },
+    async updateIfUnchanged(table, id, payload, prevUpdatedAt, nextUpdatedAt) {
+      const base = sb
+        .from(table)
+        .update({ payload, updated_at: nextUpdatedAt })
+        .eq('id', id)
+      const q =
+        prevUpdatedAt == null
+          ? base.is('updated_at', null)
+          : base.eq('updated_at', prevUpdatedAt)
+      const { data, error } = await q.select('id')
+      if (error) return { ok: false, error: error.message }
+      return { ok: Array.isArray(data) && data.length > 0, error: null }
+    },
+    async insertRow(table, id, payload, updatedAt) {
+      const { error } = await sb
+        .from(table)
+        .insert({ id, payload, updated_at: updatedAt })
+      if (!error) return { ok: true, conflict: false, error: null }
+      if (error.code === '23505') return { ok: false, conflict: true, error: null }
+      return { ok: false, conflict: false, error: error.message }
+    },
+    subscribe(table, id, onChange) {
+      // 같은 이름 채널은 supabase-js 가 재사용하므로, 화면을 빨리 오갈 때 겹치지 않게 이름을 따로 붙임
+      const channel = sb
+        .channel(`${channelPrefix}-${id}-${channelSuffix()}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table, filter: `id=eq.${id}` },
+          () => onChange(),
+        )
+        .subscribe()
+      return () => {
+        void sb.removeChannel(channel)
+      }
+    },
+  }
 }
 
 /**
- * 가구(household) 단위 JSON blob ↔ Supabase.
- * 로그인·가구·supabase 장부 모드일 때만 클라우드 동기화, 아니면 localStorage.
+ * 가구(household) 단위 다이어리 JSON ↔ Supabase.
+ * 로그인·가구·supabase 장부 모드일 때만 클라우드 동기화, 아니면 이 기기(localStorage)만.
  */
-export function useHouseholdJsonPayloadSync<T>(opts: SyncOptions<T>) {
+export function useHouseholdJsonPayloadSync<T, I>(cfg: DiarySyncConfig<T, I>) {
   const { userId, householdId } = useLedger()
-  const [value, setValue] = useState<T>(opts.loadLocal)
-  const [cloudStatus, setCloudStatus] = useState<HouseholdCloudStatus>('off')
-  const [cloudMessage, setCloudMessage] = useState<string | undefined>()
-
-  const lastRemoteJsonRef = useRef<string | null>(null)
-  const pushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const makeController = (c: DiarySyncConfig<T, I>) =>
+    new DiarySyncController<T, I>(c, () => {
+      const sb = getSupabase()
+      return sb ? supabaseDiaryBackend(sb, c.channelPrefix) : null
+    })
+  const [holder, setHolder] = useState(() => ({ cfg, ctrl: makeController(cfg) }))
+  // 설정 객체는 모듈 상수라 보통 그대로지만, 개발 중 코드 교체(HMR)로 바뀌면 새로 만든다
+  if (holder.cfg !== cfg) setHolder({ cfg, ctrl: makeController(cfg) })
+  const ctrl = holder.ctrl
 
   const canSync =
     ledgerBackendMode() === 'supabase' &&
     isCloudSyncEnabled() &&
     !!userId &&
     !!householdId
+  const target = canSync && householdId ? householdId : null
 
-  const persistLocal = useCallback(
-    (next: T) => {
-      if (!canSync) opts.saveLocal(next)
-    },
-    [canSync, opts],
+  useEffect(() => {
+    ctrl.start()
+    return () => ctrl.stop()
+  }, [ctrl])
+
+  useEffect(() => {
+    ctrl.setTarget(target)
+  }, [ctrl, target])
+
+  const snap = useSyncExternalStore(ctrl.subscribe, ctrl.getSnapshot, ctrl.getSnapshot)
+
+  const patch = useCallback((fn: (prev: T) => T) => ctrl.patch(fn), [ctrl])
+  const setValue = useCallback(
+    (next: T | ((prev: T) => T)) => ctrl.setValue(next),
+    [ctrl],
   )
 
-  useEffect(() => {
-    if (!canSync) {
-      setValue(opts.loadLocal())
-      lastRemoteJsonRef.current = null
-      setCloudStatus('off')
-      setCloudMessage(undefined)
-    }
-  }, [canSync, opts])
-
-  useEffect(() => {
-    if (canSync || !opts.storageKey) return
-    const onStorage = (e: StorageEvent) => {
-      if (e.key !== opts.storageKey) return
-      setValue(opts.loadLocal())
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [canSync, opts])
-
-  useEffect(() => {
-    if (!canSync || !householdId) return
-    const sb = getSupabase()
-    if (!sb) {
-      setCloudStatus('error')
-      setCloudMessage('Supabase 클라이언트를 만들 수 없습니다.')
-      return
-    }
-
-    let cancelled = false
-    const hid = householdId
-
-    void (async () => {
-      setCloudStatus('loading')
-      let data: { payload: unknown } | null = null
-      let error: { message: string } | null = null
-
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (attempt > 0) await sleep(500 * attempt)
-        const res = await sb
-          .from(opts.table)
-          .select('payload')
-          .eq('id', hid)
-          .maybeSingle()
-        if (!res.error) {
-          data = res.data
-          error = null
-          break
-        }
-        error = res.error
-        if (!isRetriableSchemaError(res.error.message)) break
-      }
-
-      if (cancelled) return
-
-      if (error) {
-        setCloudStatus('error')
-        setCloudMessage(error.message)
-        return
-      }
-
-      const remote =
-        data?.payload != null ? opts.parseRemotePayload(data.payload) : opts.parseRemotePayload(null)
-      const local = opts.loadLocal()
-      const merged = opts.merge(remote, local)
-
-      const noRow = data == null
-      const remoteEmpty = opts.isEmpty(remote)
-      const localNonempty = !opts.isEmpty(local)
-      const shouldSeedRemote = noRow || (remoteEmpty && localNonempty)
-
-      if (shouldSeedRemote) {
-        let upErr: { message: string } | null = null
-        const remotePayload = opts.toRemotePayload(merged)
-        for (let attempt = 0; attempt < 4; attempt++) {
-          if (attempt > 0) await sleep(500 * attempt)
-          const res = await sb.from(opts.table).upsert(
-            {
-              id: hid,
-              payload: remotePayload,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'id' },
-          )
-          if (!res.error) {
-            upErr = null
-            break
-          }
-          upErr = res.error
-          if (!isRetriableSchemaError(res.error.message)) break
-        }
-        if (cancelled) return
-        if (upErr) {
-          setCloudStatus('error')
-          setCloudMessage(upErr.message)
-          return
-        }
-      }
-
-      const j = JSON.stringify(merged)
-      lastRemoteJsonRef.current = j
-      setValue(merged)
-      persistLocal(merged)
-      setCloudStatus('ready')
-      setCloudMessage(undefined)
-    })()
-
-    const channel = sb
-      .channel(`${opts.channelPrefix}-${hid}`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: opts.table,
-          filter: `id=eq.${hid}`,
-        },
-        (payload) => {
-          const row = payload.new as { payload?: unknown } | undefined
-          if (row?.payload == null) return
-          const incoming = opts.parseRemotePayload(row.payload)
-          setValue((prev) => {
-            const merged = opts.merge(incoming, prev)
-            const j = JSON.stringify(merged)
-            if (j === lastRemoteJsonRef.current) return prev
-            lastRemoteJsonRef.current = j
-            persistLocal(merged)
-            return merged
-          })
-        },
-      )
-      .subscribe()
-
-    return () => {
-      cancelled = true
-      void sb.removeChannel(channel)
-    }
-  }, [canSync, householdId, opts, persistLocal])
-
-  useEffect(() => {
-    if (!canSync || !householdId) return
-    if (cloudStatus !== 'ready') return
-
-    const j = JSON.stringify(value)
-    if (j === lastRemoteJsonRef.current) return
-
-    if (pushTimerRef.current) clearTimeout(pushTimerRef.current)
-
-    pushTimerRef.current = setTimeout(async () => {
-      const sb = getSupabase()
-      if (!sb || !householdId) return
-      const json = JSON.stringify(value)
-      if (json === lastRemoteJsonRef.current) return
-
-      const remotePayload = opts.toRemotePayload(value)
-      let lastErr: { message: string } | null = null
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (attempt > 0) await sleep(500 * attempt)
-        const { error } = await sb.from(opts.table).upsert(
-          {
-            id: householdId,
-            payload: remotePayload,
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'id' },
-        )
-        if (!error) {
-          lastRemoteJsonRef.current = json
-          setCloudStatus('ready')
-          setCloudMessage(undefined)
-          return
-        }
-        lastErr = error
-        if (!isRetriableSchemaError(error.message)) break
-      }
-      if (lastErr) {
-        setCloudStatus('error')
-        setCloudMessage(lastErr.message)
-      }
-    }, 550)
-
-    return () => {
-      if (pushTimerRef.current) clearTimeout(pushTimerRef.current)
-    }
-  }, [value, canSync, householdId, cloudStatus, opts])
-
-  const patch = useCallback(
-    (fn: (prev: T) => T) => {
-      setValue((prev) => {
-        const next = fn(prev)
-        persistLocal(next)
-        return next
-      })
-    },
-    [persistLocal],
+  return useMemo(
+    () => ({
+      value: snap.value,
+      setValue,
+      patch,
+      cloudStatus: snap.cloudStatus,
+      cloudMessage: snap.cloudMessage,
+      cloudEnabled: snap.cloudEnabled,
+    }),
+    [snap, setValue, patch],
   )
-
-  return {
-    value,
-    setValue,
-    patch,
-    cloudStatus,
-    cloudMessage,
-    cloudEnabled: canSync,
-  }
 }

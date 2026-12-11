@@ -200,7 +200,7 @@ export async function parseReport(doc: StoreDocument): Promise<RevenueRow[]> {
           appName: title,
           ...(buyerCurrency && buyerCurrency !== merchantCurrency && Number.isFinite(storeRate) && storeRate > 0
             ? { storeRate: { currency: buyerCurrency, rate: storeRate } } : {}),
-          transactionReference: /^GPA\.[0-9.\-]+$/.test(get("Description")) ? get("Description") : undefined,
+          transactionReference: /^GPA\.[0-9.-]+$/.test(get("Description")) ? get("Description") : undefined,
           productId: get("SKU ID", "SKU"),
           productName: get("Product Title"),
           platform: "google",
@@ -238,7 +238,7 @@ export async function parseReport(doc: StoreDocument): Promise<RevenueRow[]> {
           period: documentPeriod || date.slice(0, 7),
           appId: `google:${packageId}`,
           appName: title,
-          transactionReference: /^GPA\.[0-9.\-]+$/.test(get("Order Number")) ? get("Order Number") : undefined,
+          transactionReference: /^GPA\.[0-9.-]+$/.test(get("Order Number")) ? get("Order Number") : undefined,
           productId: get("SKU ID", "SKU"),
           productName: get("Product Title"),
           platform: "google",

@@ -78,12 +78,21 @@ export async function authenticateRevenueRequest(
     global: { headers: { Authorization: `Bearer ${bearer}` } },
   })
   const { data, error } = await supabase.auth.getUser(bearer)
+  if (error && isAuthServiceFailure(error)) {
+    // Supabase unreachable or failing: the session may be fine, so do not tell the user to sign in again.
+    console.error('revenue auth check failed', error.name, (error as { status?: number }).status ?? '', error.message)
+    return { ok: false, status: 503, error: '로그인 확인 서버에 연결하지 못했습니다. 잠시 뒤 다시 시도해 주세요.' }
+  }
   if (error || !data.user || data.user.is_anonymous) {
     return { ok: false, status: 401, error: '세션이 만료되었습니다. 다시 로그인해 주세요.' }
   }
   if (!isUserAllowed(data.user)) {
     const shared = await supabase.from('app_revenue_viewers').select('owner_id,can_refresh')
       .eq('viewer_id', data.user.id).eq('can_refresh', true).maybeSingle()
+    if (shared.error) {
+      console.error('revenue shared grant lookup failed', shared.error.code || '', shared.error.message)
+      return { ok: false, status: 503, error: '공유 권한을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.' }
+    }
     // The explicit grant is RLS-filtered by current household membership.
     if (!shared.error && shared.data?.can_refresh === true && shared.data.owner_id === process.env.REVENUE_REFRESH_OWNER_ID) {
       const method = req.method || 'GET'
@@ -99,6 +108,12 @@ export async function authenticateRevenueRequest(
     }
   }
   return { ok: true, auth: { mode: 'user', user: data.user, accessToken: bearer } }
+}
+
+/** Network failures and 5xx from Supabase Auth, as opposed to a rejected token (401/403). */
+export function isAuthServiceFailure(error: { name?: string; status?: number }): boolean {
+  if (error.name === 'AuthRetryableFetchError') return true
+  return typeof error.status === 'number' ? error.status >= 500 || error.status === 0 : false
 }
 
 export function userSupabase(accessToken: string): SupabaseClient {

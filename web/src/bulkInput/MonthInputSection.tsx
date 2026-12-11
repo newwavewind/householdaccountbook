@@ -1,4 +1,12 @@
-﻿import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+﻿import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Button } from '../components/ui/Button'
 import { Card } from '../components/ui/Card'
 import { cardBrandLabel } from '../constants/cardBrands'
@@ -14,6 +22,7 @@ import {
   BULK_TABLE_SCROLL,
 } from './bulkInputTableLayout'
 import { emptyDraftRow } from './draftRow'
+import { draftRowProblem } from './buildFromDrafts'
 import {
   ensureWorkingRowOnTop,
   isBlankDraftRow,
@@ -149,9 +158,11 @@ export function MonthInputSection({
   draftLedgerCompare,
   members = [],
 }: Props) {
-  // rows의 최신값을 ref로 추적 — render 중 갱신되므로 rAF 콜백에서 읽으면 항상 최신
+  // rows의 최신값을 ref로 추적 — 그린 직후 갱신되므로 클릭·rAF 콜백에서 읽으면 항상 최신
   const rowsRef = useRef(rows)
-  rowsRef.current = rows
+  useLayoutEffect(() => {
+    rowsRef.current = rows
+  }, [rows])
   const workingTbodyRef = useRef<HTMLTableSectionElement | null>(null)
   const historyTbodyRef = useRef<HTMLTableSectionElement | null>(null)
   const [amountFocusLocalKey, setAmountFocusLocalKey] = useState<string | null>(
@@ -168,16 +179,46 @@ export function MonthInputSection({
     null,
   )
   const [historyRowMenuKey, setHistoryRowMenuKey] = useState<string | null>(null)
-  const [editingHistoryKey, setEditingHistoryKey] = useState<string | null>(null)
-  const editingSnapshotRef = useRef<BulkDraftRow | null>(null)
+  /** 수정 중인 확인 내역 줄과, 취소하면 되돌릴 원래 값 */
+  const [editing, setEditing] = useState<{
+    key: string
+    snapshot: BulkDraftRow | null
+  } | null>(null)
+  const editingHistoryKey = editing?.key ?? null
   /** 인앱 확인 (window.confirm은 일부 브라우저/미리보기에서 무시될 수 있음) */
   const [bulkRowDeleteKey, setBulkRowDeleteKey] = useState<string | null>(null)
   const [listPageSize, setListPageSize] = useState<BulkListPageSize>(10)
-  const [listPage, setListPage] = useState(1)
-  const [listCardFilter, setListCardFilter] = useState('')
+  const [listPageRaw, setListPage] = useState(1)
+  const [listCardFilterRaw, setListCardFilterState] = useState('')
+  /** 확인·저장을 막은 까닭. 그 줄 내용을 고치면 저절로 사라짐 */
+  const [rowNotice, setRowNotice] = useState<{
+    key: string
+    rowJson: string
+    message: string
+  } | null>(null)
   const confirmFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const workingRow = rows[0] ?? emptyDraftRow()
-  const historyRows = rows.length > 1 ? rows.slice(1) : []
+  const historyRows = useMemo(
+    () => (rows.length > 1 ? rows.slice(1) : []),
+    [rows],
+  )
+
+  // 연·월이 바뀌면 목록 쪽·필터·수정 상태를 처음으로
+  const periodKey = `${year}-${monthIndex}`
+  const [shownPeriodKey, setShownPeriodKey] = useState(periodKey)
+  if (shownPeriodKey !== periodKey) {
+    setShownPeriodKey(periodKey)
+    setListPage(1)
+    setListCardFilterState('')
+    setEditing(null)
+    setHistoryRowMenuKey(null)
+    setRowNotice(null)
+  }
+
+  const setListCardFilter = (value: string) => {
+    setListCardFilterState(value)
+    setListPage(1)
+  }
 
   const listCardFilterOptions = useMemo(() => {
     let cash = 0
@@ -221,6 +262,13 @@ export function MonthInputSection({
     return [...brands, ...extras]
   }, [historyRows])
 
+  /** 고른 카드가 목록에서 사라지면 「전체」로 봄 */
+  const listCardFilter =
+    listCardFilterRaw &&
+    listCardFilterOptions.some((opt) => opt.value === listCardFilterRaw)
+      ? listCardFilterRaw
+      : ''
+
   const filteredHistoryRows = useMemo(
     () => historyRows.filter((row) => matchesListCardFilter(row, listCardFilter)),
     [historyRows, listCardFilter],
@@ -241,6 +289,8 @@ export function MonthInputSection({
     [filteredHistoryRows.length, listPageSize],
   )
 
+  const listPage = Math.min(Math.max(1, listPageRaw), listPageCount)
+
   const historySliceStart = useMemo(() => {
     if (listPageSize === 'all') return 0
     return (listPage - 1) * listPageSize
@@ -253,28 +303,6 @@ export function MonthInputSection({
       historySliceStart + listPageSize,
     )
   }, [filteredHistoryRows, listPageSize, historySliceStart])
-
-  useEffect(() => {
-    setListPage((p) => Math.min(Math.max(1, p), listPageCount))
-  }, [listPageCount])
-
-  useEffect(() => {
-    setListPage(1)
-    setListCardFilter('')
-    setEditingHistoryKey(null)
-    setHistoryRowMenuKey(null)
-    editingSnapshotRef.current = null
-  }, [year, monthIndex])
-
-  useEffect(() => {
-    if (!listCardFilter) return
-    if (listCardFilterOptions.some((opt) => opt.value === listCardFilter)) return
-    setListCardFilter('')
-  }, [listCardFilter, listCardFilterOptions])
-
-  useEffect(() => {
-    setListPage(1)
-  }, [listCardFilter])
 
   useEffect(() => {
     if (rows.length <= 1) return
@@ -310,6 +338,24 @@ export function MonthInputSection({
   /** 확인·행 끝 Enter: 장부 반영 후 작업 줄은 아래로, 맨 위에 새 입력 줄 */
   const confirmApplyAndFocusTop = useCallback(
     (rowLocalKey: string) => {
+      const current = rowsRef.current
+      const row = current.find((r) => r.localKey === rowLocalKey)
+      if (!row || isBlankDraftRow(row)) {
+        // 빈 입력 줄에서 Enter: 아무것도 반영하지 않고 입력 칸으로
+        setRowNotice(null)
+        focusTopRowFirstField()
+        return
+      }
+      const problem = draftRowProblem(year, monthIndex, row)
+      if (problem) {
+        setRowNotice({
+          key: rowLocalKey,
+          rowJson: JSON.stringify(row),
+          message: problem,
+        })
+        return
+      }
+      setRowNotice(null)
       if (confirmFlashTimerRef.current) {
         clearTimeout(confirmFlashTimerRef.current)
         confirmFlashTimerRef.current = null
@@ -320,43 +366,53 @@ export function MonthInputSection({
         confirmFlashTimerRef.current = null
       }, 480)
 
-      onChangeRows((prev) => {
-        const next = moveRowBelowTopAfterConfirm(prev, rowLocalKey)
-        onApplyMonth(next)
-        return next
-      })
+      // 상태 갱신 함수 안에서 장부를 바꾸지 않도록 최신 줄로 직접 계산
+      // (갱신 함수는 두 번 불릴 수 있고, 다른 컴포넌트를 그리는 중에 불릴 수도 있음)
+      const next = moveRowBelowTopAfterConfirm(current, rowLocalKey)
+      rowsRef.current = next
+      onChangeRows(next)
+      onApplyMonth(next)
       setListPage(1)
       focusTopRowFirstField()
     },
-    [onApplyMonth, onChangeRows, focusTopRowFirstField],
+    [year, monthIndex, onApplyMonth, onChangeRows, focusTopRowFirstField],
   )
 
   const startHistoryEdit = useCallback((localKey: string) => {
     setCategoryOpenLocalKey(null)
     setCardOpenLocalKey(null)
     setMemberOpenLocalKey(null)
+    setRowNotice(null)
     const row = rowsRef.current.find((r) => r.localKey === localKey)
-    if (row) editingSnapshotRef.current = { ...row }
-    setEditingHistoryKey(localKey)
+    setEditing({ key: localKey, snapshot: row ? { ...row } : null })
   }, [])
 
   const cancelHistoryEdit = useCallback(() => {
-    const key = editingHistoryKey
-    const snap = editingSnapshotRef.current
+    const key = editing?.key
+    const snap = editing?.snapshot
     if (key && snap) {
       onChangeRows((prev) =>
         prev.map((r) => (r.localKey === key ? snap : r)),
       )
     }
-    setEditingHistoryKey(null)
-    editingSnapshotRef.current = null
-  }, [editingHistoryKey, onChangeRows])
+    setEditing(null)
+    setRowNotice(null)
+  }, [editing, onChangeRows])
 
   const saveHistoryEdit = useCallback(() => {
+    const key = editing?.key
+    const row = key ? rowsRef.current.find((r) => r.localKey === key) : undefined
+    if (row) {
+      const problem = draftRowProblem(year, monthIndex, row)
+      if (problem) {
+        setRowNotice({ key: row.localKey, rowJson: JSON.stringify(row), message: problem })
+        return
+      }
+    }
+    setRowNotice(null)
     onApplyMonth(rowsRef.current)
-    setEditingHistoryKey(null)
-    editingSnapshotRef.current = null
-  }, [onApplyMonth])
+    setEditing(null)
+  }, [editing, year, monthIndex, onApplyMonth])
 
   const focusNextField = useCallback(
     (current: HTMLElement) => {
@@ -440,6 +496,14 @@ export function MonthInputSection({
     [focusNextField, confirmApplyAndFocusTop, saveHistoryEdit],
   )
 
+  const noticeRow = rowNotice
+    ? rows.find((r) => r.localKey === rowNotice.key)
+    : undefined
+  const visibleRowNotice =
+    rowNotice && noticeRow && JSON.stringify(noticeRow) === rowNotice.rowJson
+      ? rowNotice.message
+      : null
+
   const draftRowProps = {
     monthIndex,
     members,
@@ -485,6 +549,14 @@ export function MonthInputSection({
                 />
               </tbody>
             </table>
+            {visibleRowNotice ? (
+              <p
+                role="alert"
+                className="border-t border-amber-300/60 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900"
+              >
+                {visibleRowNotice}
+              </p>
+            ) : null}
           </section>
 
           <section aria-label="확인된 내역">
@@ -766,8 +838,8 @@ export function MonthInputSection({
                     }
                     onApplyMonth(rest)
                     setBulkRowDeleteKey(null)
-                    setEditingHistoryKey(null)
-                    editingSnapshotRef.current = null
+                    setEditing(null)
+                    setRowNotice(null)
                   }}
                 >
                   삭제

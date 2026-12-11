@@ -1,4 +1,5 @@
-﻿import { useEffect, useState } from 'react'
+﻿import { useEffect, useRef, useState } from 'react'
+import { isYoutubeVideoId } from '../../lib/communityPostHtml'
 import {
   parseYoutubeVideoId,
   searchYoutubeVideos,
@@ -26,39 +27,44 @@ function YoutubeLogo({ className }: { className?: string }) {
   )
 }
 
+/** 닫으면 안쪽 화면이 사라져 입력·검색 결과가 저절로 비워진다. */
 export function CommunityYoutubeDialog({ open, onClose, onInsert }: Props) {
+  if (!open) return null
+  return <YoutubeDialogBody onClose={onClose} onInsert={onInsert} />
+}
+
+function YoutubeDialogBody({ onClose, onInsert }: Omit<Props, 'open'>) {
   const [query, setQuery] = useState('')
   const [urlInput, setUrlInput] = useState('')
   const [results, setResults] = useState<YoutubeSearchItem[]>([])
   const [phase, setPhase] = useState<SearchPhase>('idle')
   const [error, setError] = useState<string | null>(null)
   const [lastQuery, setLastQuery] = useState('')
+  const searchSeq = useRef(0)
 
   useEffect(() => {
-    if (!open) {
-      setQuery('')
-      setUrlInput('')
-      setResults([])
-      setPhase('idle')
-      setError(null)
-      setLastQuery('')
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
     }
-  }, [open])
-
-  if (!open) return null
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [onClose])
 
   const search = async () => {
     const q = query.trim()
     if (!q) return
+    const seq = ++searchSeq.current
     setPhase('loading')
     setError(null)
     setResults([])
     setLastQuery(q)
     try {
       const items = await searchYoutubeVideos(q)
-      setResults(items)
+      if (seq !== searchSeq.current) return
+      setResults(items.filter((it) => isYoutubeVideoId(it.videoId)))
       setPhase('done')
     } catch (e) {
+      if (seq !== searchSeq.current) return
       setResults([])
       setPhase('done')
       setError(e instanceof Error ? e.message : '\uac80\uc0c9\uc5d0 \uc2e4\ud328\ud588\uc2b5\ub2c8\ub2e4.')
@@ -76,6 +82,7 @@ export function CommunityYoutubeDialog({ open, onClose, onInsert }: Props) {
   }
 
   const pick = (videoId: string) => {
+    if (!isYoutubeVideoId(videoId)) return
     onInsert(videoId)
     onClose()
   }
@@ -86,7 +93,7 @@ export function CommunityYoutubeDialog({ open, onClose, onInsert }: Props) {
     <div
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 p-4"
       role="dialog"
-      aria-modal
+      aria-modal="true"
       aria-labelledby="youtube-dialog-title"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()

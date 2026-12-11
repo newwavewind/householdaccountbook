@@ -11,18 +11,23 @@ export type DraftLedgerComparison = {
   draftExpenseSum: number
 }
 
-/** 날짜·종류·금액 등 정규 fingerprint (중복 줄 multiset 비교용) */
+/**
+ * 날짜·종류·금액 등 정규 fingerprint (중복 줄 multiset 비교용).
+ * 표는 메모·분류·구성원의 앞뒤 공백을 지우고, 결제 수단이 비어 있는 옛 지출을 「현금」으로
+ * 보여 주므로 비교도 같은 기준으로 한다. 구성원도 비교에 넣는다 — 예전엔 빠져 있어,
+ * 달력에서 구성원만 바꾼 거래를 PC입력이 옛 구성원으로 되돌려 저장할 수 있었다.
+ */
 export function transactionFingerprintNormalized(
   tx: Omit<Transaction, 'id'> | Transaction,
 ): string {
-  const memo = tx.memo ?? ''
-  const cat = tx.category ?? ''
-  const pm = tx.paymentMethod ?? ''
-  const card = tx.cardBrand ?? ''
-  return `${tx.date}|${tx.type}|${tx.amount}|${cat}|${memo}|${pm}|${card}`
+  const memo = (tx.memo ?? '').trim()
+  const cat = (tx.category ?? '').trim()
+  const member = (tx.memberName ?? '').trim()
+  const pm = tx.type === 'expense' ? (tx.paymentMethod ?? 'cash') : ''
+  const card =
+    tx.type === 'expense' && pm === 'card' ? (tx.cardBrand ?? '').trim() : ''
+  return `${tx.date}|${tx.type}|${tx.amount}|${cat}|${memo}|${pm}|${card}|${member}`
 }
-
-
 
 export function multisetKeyFromTransactions(
   list: Omit<Transaction, 'id'>[],

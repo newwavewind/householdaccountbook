@@ -1,5 +1,13 @@
-import { Fragment, useMemo, type ReactNode } from 'react'
-import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { Fragment, useEffect, useMemo, type ReactNode } from 'react'
+import {
+  Link,
+  NavLink,
+  Outlet,
+  useLocation,
+  useNavigate,
+  useNavigationType,
+} from 'react-router-dom'
+import { AppErrorBoundary } from '../components/AppErrorBoundary'
 import { Button } from '../components/ui/Button'
 import {
   useCommunityAuth,
@@ -134,8 +142,24 @@ function MobileBottomNav({ items }: { items: NavItem[] }) {
   )
 }
 
+/**
+ * 다른 화면으로 옮겨 가면 맨 위에서 시작한다(BrowserRouter 는 스크롤을 되돌리지 않아,
+ * 긴 목록 아래에서 글을 누르면 글 화면도 중간부터 보였다). 뒤로 가기는 브라우저에 맡긴다.
+ */
+function ScrollToTopOnNavigate() {
+  const { pathname } = useLocation()
+  const navType = useNavigationType()
+  useEffect(() => {
+    if (navType === 'POP') return
+    window.scrollTo(0, 0)
+  }, [pathname, navType])
+  return null
+}
+
 export default function RootLayout() {
   const nav = useNavigate()
+  const loc = useLocation()
+  const goLogin = () => nav('/auth/setup', { state: { from: `${loc.pathname}${loc.search}` } })
   const mode = communityBackendMode()
   const backendMsg = useCommunityBackendReadyMessage()
   const auth = useCommunityAuth()
@@ -178,7 +202,7 @@ export default function RootLayout() {
               type="button"
               variant="primary"
               className="!min-h-0 !px-2 !py-0.5 !text-[10px] md:!px-3 md:!py-1 md:!text-xs"
-              onClick={() => nav('/auth/setup')}
+              onClick={goLogin}
             >
               {mode === 'prisma' ? '로컬 로그인' : 'Google 로그인 안내'}
             </Button>
@@ -209,7 +233,7 @@ export default function RootLayout() {
           className="!min-h-0 !px-2 !py-0.5 !text-[10px] md:!px-3 md:!py-1 md:!text-xs"
           disabled={!!backendMsg}
           aria-label="로그인 또는 가입 화면으로 이동"
-          onClick={() => nav('/auth/setup')}
+          onClick={goLogin}
         >
           로그인 · 가입
         </Button>
@@ -223,7 +247,10 @@ export default function RootLayout() {
         className={[
           'sticky top-0 z-40 border-b border-border-muted bg-neutral-warm/90 backdrop-blur-md',
           'transition-transform duration-300 ease-out will-change-transform',
-          headerVisible ? 'translate-y-0' : '-translate-y-full pointer-events-none',
+          // 숨겨져 있어도 키보드로 메뉴에 들어오면 다시 보인다
+          headerVisible
+            ? 'translate-y-0'
+            : '-translate-y-full pointer-events-none focus-within:pointer-events-auto focus-within:translate-y-0',
         ].join(' ')}
       >
         <div className="mx-auto flex max-w-5xl items-center justify-end gap-2 px-4 py-2.5 md:justify-between md:px-6 md:py-3">
@@ -241,8 +268,12 @@ export default function RootLayout() {
         ) : null}
       </header>
 
+      <ScrollToTopOnNavigate />
       <div className="pb-[calc(3.5rem+0.375rem+max(0.75rem,env(safe-area-inset-bottom,0px)))] md:pb-0">
-        <Outlet />
+        {/* 한 화면이 깨져도 위 메뉴·아래 탭은 남아 다른 화면으로 옮길 수 있다 */}
+        <AppErrorBoundary variant="page" resetKey={loc.pathname}>
+          <Outlet />
+        </AppErrorBoundary>
       </div>
 
       <MobileBottomNav items={navItems} />

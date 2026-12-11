@@ -3,8 +3,6 @@ import { Button } from '../components/ui/Button'
 import { zonePhotoLayerStyle } from './calendarDecorationStyles'
 import {
   CALENDAR_PHOTO_ZONES,
-  DEFAULT_CALENDAR_DECORATION,
-  hasCalendarPhoto,
   zoneHasPhoto,
   type CalendarDecoration,
   type CalendarPhotoFit,
@@ -13,6 +11,43 @@ import {
 } from './calendarDecorationStorage'
 
 const PHOTO_MAX_BYTES = 5 * 1024 * 1024
+/** 배경 사진 긴 변 최대 픽셀 */
+const PHOTO_MAX_EDGE = 1280
+
+/** 큰 사진을 줄여 JPEG data URL 로. 줄일 수 없으면 원본 그대로 */
+function shrinkPhotoDataUrl(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined' || dataUrl.startsWith('data:image/gif')) {
+      resolve(dataUrl)
+      return
+    }
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const scale = Math.min(1, PHOTO_MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight))
+        const w = Math.max(1, Math.round(img.naturalWidth * scale))
+        const h = Math.max(1, Math.round(img.naturalHeight * scale))
+        const canvas = document.createElement('canvas')
+        canvas.width = w
+        canvas.height = h
+        const ctx = canvas.getContext('2d')
+        if (!ctx) {
+          resolve(dataUrl)
+          return
+        }
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, w, h)
+        ctx.drawImage(img, 0, 0, w, h)
+        const out = canvas.toDataURL('image/jpeg', 0.82)
+        resolve(out.startsWith('data:image/') && out.length < dataUrl.length ? out : dataUrl)
+      } catch {
+        resolve(dataUrl)
+      }
+    }
+    img.onerror = () => resolve(dataUrl)
+    img.src = dataUrl
+  })
+}
 
 type Props = {
   decoration: CalendarDecoration
@@ -139,8 +174,11 @@ export function CalendarDecoratePanel({
         setErr('사진을 불러오지 못했습니다.')
         return
       }
-      setErr(null)
-      updateZone({ imageUrl: url })
+      // 브라우저 저장 공간(약 5MB)에 네 영역 사진이 다 들어가도록 줄여서 저장
+      void shrinkPhotoDataUrl(url).then((small) => {
+        setErr(null)
+        updateZone({ imageUrl: small })
+      })
     }
     reader.onerror = () => setErr('사진을 불러오지 못했습니다.')
     reader.readAsDataURL(file)
@@ -294,9 +332,3 @@ export function CalendarDecoratePanel({
     </div>
   )
 }
-
-export function isCalendarDecorateActive(deco: CalendarDecoration): boolean {
-  return hasCalendarPhoto(deco)
-}
-
-export { DEFAULT_CALENDAR_DECORATION }

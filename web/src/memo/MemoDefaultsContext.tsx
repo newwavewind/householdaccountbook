@@ -1,7 +1,5 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useMemo,
   useState,
   type ReactNode,
@@ -11,14 +9,8 @@ import {
   writeMemoDefaults,
   type MemoDefaults,
 } from './memoDefaultsStorage'
+import { MemoDefaultsContext } from './memoDefaultsContextObject'
 
-type MemoDefaultsContextValue = {
-  defaults: MemoDefaults
-  setDefaults: (next: MemoDefaults) => void
-  patchDefaults: (patch: Partial<MemoDefaults>) => void
-}
-
-const MemoDefaultsContext = createContext<MemoDefaultsContextValue | null>(null)
 
 export function MemoDefaultsProvider({ children }: { children: ReactNode }) {
   const [defaults, setDefaultsState] = useState<MemoDefaults>(() =>
@@ -48,12 +40,4 @@ export function MemoDefaultsProvider({ children }: { children: ReactNode }) {
       {children}
     </MemoDefaultsContext.Provider>
   )
-}
-
-export function useMemoDefaults(): MemoDefaultsContextValue {
-  const ctx = useContext(MemoDefaultsContext)
-  if (!ctx) {
-    throw new Error('useMemoDefaults must be used within MemoDefaultsProvider')
-  }
-  return ctx
 }

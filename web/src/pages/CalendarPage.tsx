@@ -15,9 +15,9 @@ import { lunarCellInfo } from '../calendar/lunarDisplay'
 import {
   CalendarDecoOverlay,
   CalendarDetailDecoBand,
-  calendarDecoHostClass,
 } from '../calendar/CalendarDecoOverlay'
-import { useCalendarDecoration } from '../calendar/CalendarDecorationContext'
+import { calendarDecoHostClass } from '../calendar/calendarDecorationStyles'
+import { useCalendarDecoration } from '../calendar/calendarDecorationContextObject'
 import { CalendarMonthHeading } from '../calendar/CalendarMonthHeading'
 import CalendarStickyNotesBoard from '../calendar/CalendarStickyNotesBoard'
 import { useHouseholdCalendarMemos } from '../calendar/useHouseholdCalendarMemos'
@@ -64,6 +64,7 @@ import {
   sanitizeCalendarEventHtml,
 } from '../calendar/calendarHtmlSanitize'
 import type { DdayEvent } from '../dday/ddayTypes'
+import { stableStringify } from '../calendar/diarySyncMerge'
 
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const
 
@@ -108,6 +109,16 @@ function buildGrid(year: number, monthIndex: number) {
     })
   }
   return cells
+}
+
+function parseValidIsoDay(raw: string): { y: number; m: number } | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null
+  const [y, mo, dd] = raw.split('-').map(Number) as [number, number, number]
+  const dt = new Date(y, mo - 1, dd)
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== dd) {
+    return null
+  }
+  return { y, m: mo - 1 }
 }
 
 function formatSelectedHeading(iso: string) {
@@ -246,27 +257,63 @@ function calendarCellPreviewContent(e: CalendarDayEvent): CalendarCellPreview | 
 type DayMemoPanelProps = {
   iso: string
   initial: CalendarDayMemo | undefined
-  onPersist: (events: CalendarDayEvent[]) => void
+  onPersist: (iso: string, events: CalendarDayEvent[]) => void
 }
 
 function emptyEventRow(): CalendarDayEvent {
   return { id: crypto.randomUUID(), label: '' }
 }
 
+/** 저장할 내용만 비교하려고 만든 문자열 (id·수정 시각 제외) */
+function serializeDayEventsForCompare(iso: string, events: CalendarDayEvent[]): string {
+  const saved = setCalendarDayEvents({}, iso, events)[iso]?.events ?? []
+  return stableStringify(
+    saved.map((e) =>
+      Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'id')),
+    ),
+  )
+}
+
+function initialPanelEvents(initial: CalendarDayMemo | undefined): CalendarDayEvent[] {
+  const list = getDayEvents(initial).map(mergeCalendarEventToUnifiedMemo)
+  return list.length > 0 ? list : [emptyEventRow()]
+}
+
+/**
+ * 날짜별 일정 편집 칸. 부모가 key(날짜·수정 시각)로 다시 만들므로 초기값은 처음 한 번만 읽습니다.
+ * 저장을 누르지 않고 다른 날을 고르거나 화면을 떠나도 쓴 내용을 저장합니다.
+ */
 function DayMemoPanel({
   iso,
   initial,
   onPersist,
 }: DayMemoPanelProps) {
-  const [events, setEvents] = useState<CalendarDayEvent[]>([emptyEventRow()])
+  const [events, setEvents] = useState<CalendarDayEvent[]>(() =>
+    initialPanelEvents(initial),
+  )
+  const [baseline] = useState(() =>
+    serializeDayEventsForCompare(iso, initialPanelEvents(initial)),
+  )
   const [pendingDeleteIndex, setPendingDeleteIndex] = useState<number | null>(null)
-
+  const eventsRef = useRef(events)
+  const savedRef = useRef(baseline)
+  const onPersistRef = useRef(onPersist)
   useEffect(() => {
-    const raw = getDayEvents(initial)
-    const list = raw.map(mergeCalendarEventToUnifiedMemo)
-    setEvents(list.length > 0 ? list : [emptyEventRow()])
-    setPendingDeleteIndex(null)
-  }, [iso, initial])
+    eventsRef.current = events
+    onPersistRef.current = onPersist
+  }, [events, onPersist])
+  useEffect(
+    () => () => {
+      const cur = eventsRef.current
+      const ser = serializeDayEventsForCompare(iso, cur)
+      if (ser !== baseline && ser !== savedRef.current) onPersistRef.current(iso, cur)
+    },
+    [iso, baseline],
+  )
+  const saveNow = () => {
+    savedRef.current = serializeDayEventsForCompare(iso, events)
+    onPersist(iso, events)
+  }
 
   const hol = holidayLabel(iso)
   const lunar = lunarCellInfo(iso, hol)
@@ -359,7 +406,7 @@ function DayMemoPanel({
                           type="button"
                           variant="primary"
                           className="calendar-detail-save-btn !min-h-0 shrink-0 !px-3.5 !py-1 !text-xs"
-                          onClick={() => onPersist(events)}
+                          onClick={saveNow}
                         >
                           저장
                         </Button>
@@ -717,7 +764,6 @@ function CalendarDayPeekSheet({
                     >
                       {u.noteHtml?.trim() ? (
                         <span
-                          // eslint-disable-next-line react/no-danger
                           dangerouslySetInnerHTML={{
                             __html: sanitizeCalendarEventHtml(u.noteHtml ?? ''),
                           }}
@@ -778,7 +824,6 @@ export default function CalendarPage() {
   const nav = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const detailRef = useRef<HTMLDivElement | null>(null)
-  const deepLinkDayRef = useRef<string | null>(null)
   const [cursorY, setCursorY] = useState(now.getFullYear())
   const [cursorM, setCursorM] = useState(now.getMonth())
   const [selectedIso, setSelectedIso] = useState<string>(() => todayIso())
@@ -790,7 +835,11 @@ export default function CalendarPage() {
   const { memos, patchMemos, cloudStatus, cloudMessage } =
     useHouseholdCalendarMemos()
 
-  const { events: ddayEvents, cloudStatus: ddayCloudStatus } = useHouseholdDDays()
+  const {
+    events: ddayEvents,
+    cloudStatus: ddayCloudStatus,
+    cloudMessage: ddayCloudMessage,
+  } = useHouseholdDDays()
   const {
     notes: stickyNotes,
     patchNotes: patchStickyNotes,
@@ -807,6 +856,15 @@ export default function CalendarPage() {
     () => buildDdaySummaryLines(ddayEvents),
     [ddayEvents],
   )
+
+  const diarySyncError =
+    cloudStatus === 'error'
+      ? { what: '일정 메모', message: cloudMessage ?? '' }
+      : stickerCloudStatus === 'error'
+        ? { what: '스티커 메모', message: stickerCloudMessage ?? '' }
+        : ddayCloudStatus === 'error'
+          ? { what: '디데이', message: ddayCloudMessage ?? '' }
+          : null
 
   const backend = ledgerBackendMode()
   const cloudConfigured = isCloudSyncEnabled()
@@ -849,25 +907,23 @@ export default function CalendarPage() {
 
   const goPrevMonth = useCallback(() => {
     setPeekIso(null)
-    setCursorM((m) => {
-      if (m <= 0) {
-        setCursorY((y) => y - 1)
-        return 11
-      }
-      return m - 1
-    })
-  }, [])
+    if (cursorM <= 0) {
+      setCursorY(cursorY - 1)
+      setCursorM(11)
+    } else {
+      setCursorM(cursorM - 1)
+    }
+  }, [cursorM, cursorY])
 
   const goNextMonth = useCallback(() => {
     setPeekIso(null)
-    setCursorM((m) => {
-      if (m >= 11) {
-        setCursorY((y) => y + 1)
-        return 0
-      }
-      return m + 1
-    })
-  }, [])
+    if (cursorM >= 11) {
+      setCursorY(cursorY + 1)
+      setCursorM(0)
+    } else {
+      setCursorM(cursorM + 1)
+    }
+  }, [cursorM, cursorY])
 
   const scrollDetailIntoView = useCallback(() => {
     requestAnimationFrame(() => {
@@ -878,42 +934,39 @@ export default function CalendarPage() {
     })
   }, [])
 
-  useEffect(() => {
-    const raw = searchParams.get('day')
-    if (!raw) return
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
-      setSearchParams({}, { replace: true })
-      return
+  // ?day=YYYY-MM-DD 로 들어오면 그 날을 고르고 아래 편집 칸으로 내려감
+  const dayParam = searchParams.get('day')
+  const [handledDayParam, setHandledDayParam] = useState<string | null>(null)
+  const [deepLinkDay, setDeepLinkDay] = useState<string | null>(null)
+  if (dayParam !== handledDayParam) {
+    setHandledDayParam(dayParam)
+    if (dayParam) {
+      const valid = parseValidIsoDay(dayParam)
+      if (valid) {
+        setDeepLinkDay(dayParam)
+        setPeekIso(null)
+        setCursorY(valid.y)
+        setCursorM(valid.m)
+        setSelectedIso(dayParam)
+      }
     }
-    const [y, mo, dd] = raw.split('-').map(Number)
-    const dt = new Date(y, mo - 1, dd)
-    if (
-      dt.getFullYear() !== y ||
-      dt.getMonth() !== mo - 1 ||
-      dt.getDate() !== dd
-    ) {
-      setSearchParams({}, { replace: true })
-      return
-    }
-    deepLinkDayRef.current = raw
-    setPeekIso(null)
-    setCursorY(y)
-    setCursorM(mo - 1)
-    setSelectedIso(raw)
-    setSearchParams({}, { replace: true })
-  }, [searchParams, setSearchParams])
+  }
 
   useEffect(() => {
-    const d = deepLinkDayRef.current
-    if (!d) return
-    if (selectedIso !== d) {
-      deepLinkDayRef.current = null
-      return
-    }
+    if (dayParam) setSearchParams({}, { replace: true })
+  }, [dayParam, setSearchParams])
+
+  useEffect(() => {
+    if (!deepLinkDay) return
     if (cloudStatus === 'loading') return
-    scrollDetailIntoView()
-    deepLinkDayRef.current = null
-  }, [selectedIso, cloudStatus, scrollDetailIntoView])
+    const id = requestAnimationFrame(() => {
+      if (selectedIso === deepLinkDay) {
+        detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      }
+      setDeepLinkDay(null)
+    })
+    return () => cancelAnimationFrame(id)
+  }, [deepLinkDay, selectedIso, cloudStatus])
 
   const onPickDay = useCallback((iso: string) => {
     setSelectedIso(iso)
@@ -935,10 +988,24 @@ export default function CalendarPage() {
   )
 
   const persistMemo = useCallback(
-    (nextEvents: CalendarDayEvent[]) => {
-      patchMemos((prev) => setCalendarDayEvents(prev, selectedIso, nextEvents))
+    (iso: string, nextEvents: CalendarDayEvent[]) => {
+      patchMemos((prev) => {
+        const cur = getDayEvents(prev[iso]).map(mergeCalendarEventToUnifiedMemo)
+        // 내용이 같으면 수정 시각도 바꾸지 않음(다른 기기 수정과 괜히 겹치지 않게)
+        if (
+          prev[iso] &&
+          serializeDayEventsForCompare(iso, cur) ===
+            serializeDayEventsForCompare(iso, nextEvents)
+        ) {
+          return prev
+        }
+        if (!prev[iso] && serializeDayEventsForCompare(iso, nextEvents) === '[]') {
+          return prev
+        }
+        return setCalendarDayEvents(prev, iso, nextEvents)
+      })
     },
-    [patchMemos, selectedIso],
+    [patchMemos],
   )
 
   const selectedMemo = memos[selectedIso]
@@ -965,24 +1032,25 @@ export default function CalendarPage() {
                   장부에서 가구 설정
                 </Button>
               </div>
-            ) : cloudStatus === 'error' && cloudMessage ? (
-              <div className="rounded-[var(--radius-card)] border border-red-200 bg-red-50/80 px-4 py-3 text-sm text-danger">
-                <p className="font-medium">동기화 오류: {cloudMessage}</p>
-                <p className="mt-2 text-xs text-text-muted">
-                  로컬 메모는 이 기기에 저장·편집할 수 있어요. 테이블을 방금
-                  만들었었다면 PostgREST 스키마 반영까지 잠시 걸릴 수 있어요.
-                  새로고침 후에도 같으면 Supabase 프로젝트 URL이 이 앱의 환경
-                  변수와 같은지 확인해 주세요.
+            ) : diarySyncError ? (
+              <div
+                role="status"
+                className="rounded-[var(--radius-card)] border border-red-200 bg-red-50/80 px-4 py-3 text-sm text-danger"
+              >
+                <p className="font-medium">
+                  {diarySyncError.what}를 클라우드와 맞추지 못했어요.
+                </p>
+                <p className="mt-1 text-xs text-text-muted">
+                  {diarySyncError.message ? `${diarySyncError.message} ` : ''}
+                  고친 내용은 이 기기에 보관해 두었다가 연결되면 자동으로 다시 올려요.
                 </p>
               </div>
             ) : cloudStatus === 'loading' ||
               ddayCloudStatus === 'loading' ||
               stickerCloudStatus === 'loading' ? (
-              <p className="text-sm text-text-soft">가구 다이어리를 불러오는 중…</p>
-            ) : stickerCloudStatus === 'error' && stickerCloudMessage ? (
-              <div className="rounded-[var(--radius-card)] border border-red-200 bg-red-50/80 px-4 py-3 text-sm text-danger">
-                스티커 동기화 오류: {stickerCloudMessage}
-              </div>
+              <p className="text-sm text-text-soft" role="status">
+                가구 다이어리를 불러오는 중…
+              </p>
             ) : null}
           </div>
         ) : null}
@@ -1364,6 +1432,7 @@ export default function CalendarPage() {
 
         <div ref={detailRef}>
           <DayMemoPanel
+            key={`${selectedIso}|${selectedMemo?.updatedAt ?? ''}`}
             iso={selectedIso}
             initial={selectedMemo}
             onPersist={persistMemo}

@@ -1,7 +1,8 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react'
-import { CalendarDecoOverlay, calendarDecoHostClass } from './CalendarDecoOverlay'
-import { useCalendarDecoration } from './CalendarDecorationContext'
-import { CalendarStickyMemoCard } from './CalendarStickyMemoCard'
+import { CalendarDecoOverlay } from './CalendarDecoOverlay'
+import { calendarDecoHostClass } from './calendarDecorationStyles'
+import { useCalendarDecoration } from './calendarDecorationContextObject'
+import { CalendarStickyMemoCard, type StickyPatchFn } from './CalendarStickyMemoCard'
 import { StickyNoteDraggable } from './StickyNoteDraggable'
 import {
   type CalendarStickyNote,
@@ -32,13 +33,6 @@ export default function CalendarStickyNotesBoard({ notes, patchNotes }: Props) {
   useEffect(() => {
     noteCountRef.current = notes.length
   }, [notes.length])
-
-  useEffect(() => {
-    setExpandedIds((prev) => {
-      const noteIdSet = new Set(notes.map((n) => n.id))
-      return new Set([...prev].filter((id) => noteIdSet.has(id)))
-    })
-  }, [notes])
 
   useEffect(() => {
     const el = canvasRef.current
@@ -86,12 +80,22 @@ export default function CalendarStickyNotesBoard({ notes, patchNotes }: Props) {
     }
   }
 
-  const patchNote = (id: string, patch: Partial<CalendarStickyNote>) => {
-    patchNotes((prev) =>
-      prev.map((x) =>
-        x.id === id ? { ...x, ...patch, updatedAt: new Date().toISOString() } : x,
-      ),
-    )
+  const patchNote: StickyPatchFn = (id, patch, opts) => {
+    const touch = opts?.touch !== false
+    patchNotes((prev) => {
+      let changed = false
+      const next = prev.map((x) => {
+        if (x.id !== id) return x
+        const merged = { ...x, ...patch }
+        const same = (Object.keys(patch) as (keyof CalendarStickyNote)[]).every(
+          (k) => merged[k] === x[k],
+        )
+        if (same) return x
+        changed = true
+        return touch ? { ...merged, updatedAt: new Date().toISOString() } : merged
+      })
+      return changed ? next : prev
+    })
   }
 
   const removeNote = (id: string) => {

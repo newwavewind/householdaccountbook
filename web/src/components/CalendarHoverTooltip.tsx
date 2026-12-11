@@ -28,8 +28,9 @@ export function CalendarHoverTooltip({
   const expense = rollup?.expense ?? 0
   const count = rollup?.count ?? 0
 
-  const left = Math.min(x + 12, typeof window !== 'undefined' ? window.innerWidth - 240 : x)
-  const top = Math.min(y + 12, typeof window !== 'undefined' ? window.innerHeight - 160 : y)
+  // 좁은 화면에서 왼쪽·위로 밀려 나가지 않게 0 아래로는 내리지 않음
+  const left = Math.max(8, Math.min(x + 12, typeof window !== 'undefined' ? window.innerWidth - 240 : x))
+  const top = Math.max(8, Math.min(y + 12, typeof window !== 'undefined' ? window.innerHeight - 160 : y))
 
   return (
     <div

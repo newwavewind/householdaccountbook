@@ -77,9 +77,44 @@ export default function DDaySettingsPage() {
     return m
   }, [events])
 
+  const [formError, setFormError] = useState<string | null>(null)
+
   const addEvent = () => {
     const t = title.trim()
-    if (!t) return
+    if (!t) {
+      setFormError('이름을 적어 주세요.')
+      return
+    }
+    const validLunarMd = (m: number, d: number) =>
+      Number.isInteger(m) && m >= 1 && m <= 12 && Number.isInteger(d) && d >= 1 && d <= 30
+    if (
+      (kind === 'birthday' || kind === 'couple') &&
+      annualBasis === 'lunar' &&
+      !validLunarMd(annualLunarMonth, annualLunarDay)
+    ) {
+      setFormError('음력 월은 1~12, 일은 1~30 사이로 적어 주세요.')
+      return
+    }
+    if (kind === 'baby' && babyBasis === 'lunar') {
+      if (!validLunarMd(babyLunarMonth, babyLunarDay)) {
+        setFormError('음력 월은 1~12, 일은 1~30 사이로 적어 주세요.')
+        return
+      }
+      if (!Number.isInteger(birthLunarYear) || birthLunarYear < 1900 || birthLunarYear > 2100) {
+        setFormError('음력 출생 연도를 1900~2100 사이로 적어 주세요.')
+        return
+      }
+    }
+    const needsSolarDate =
+      !(
+        ((kind === 'birthday' || kind === 'couple') && annualBasis === 'lunar') ||
+        (kind === 'baby' && babyBasis === 'lunar')
+      )
+    if (needsSolarDate && !/^\d{4}-\d{2}-\d{2}$/.test(dateInput)) {
+      setFormError('날짜를 골라 주세요.')
+      return
+    }
+    setFormError(null)
 
     const updatedAt = new Date().toISOString()
     let ev: DdayEvent
@@ -118,7 +153,7 @@ export default function DDaySettingsPage() {
           babyLunarLeap,
         )
         if (!birthDate) {
-          alert('음력 날짜를 확인해 주세요. (해당 연·월·일에 윤달이 없을 수 있어요)')
+          setFormError('없는 음력 날짜예요. 그해 그달이 29일까지인지, 윤달이 있는지 확인해 주세요.')
           return
         }
         ev = {
@@ -224,13 +259,19 @@ export default function DDaySettingsPage() {
         </Button>
       </div>
 
-      {cloudStatus === 'error' && cloudMessage ? (
-        <p className="mb-4 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-sm text-danger">
-          동기화 오류: {cloudMessage}
+      {cloudStatus === 'error' ? (
+        <p
+          role="status"
+          className="mb-4 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-sm text-danger"
+        >
+          디데이를 클라우드와 맞추지 못했어요. {cloudMessage ? `${cloudMessage} ` : ''}
+          고친 내용은 이 기기에 보관해 두었다가 연결되면 자동으로 다시 올려요.
         </p>
       ) : null}
       {cloudStatus === 'loading' ? (
-        <p className="mb-4 text-sm text-text-soft">불러오는 중…</p>
+        <p role="status" className="mb-4 text-sm text-text-soft">
+          불러오는 중…
+        </p>
       ) : null}
 
       <Card className="mb-6 p-4 md:p-5">
@@ -259,7 +300,10 @@ export default function DDaySettingsPage() {
               type="text"
               className="mt-1 w-full rounded-lg border border-border-strong bg-surface-raised px-3 py-2 text-base text-text-primary outline-none ring-green-accent/30 focus:ring-2"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                if (formError) setFormError(null)
+              }}
               placeholder="예: 아버지, 엄마, 결혼기념일"
               maxLength={80}
             />
@@ -440,6 +484,11 @@ export default function DDaySettingsPage() {
             </label>
           ) : null}
 
+          {formError ? (
+            <p role="alert" className="text-sm font-medium text-danger">
+              {formError}
+            </p>
+          ) : null}
           <Button
             type="button"
             variant="primary"

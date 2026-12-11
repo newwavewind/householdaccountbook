@@ -1,5 +1,10 @@
 ﻿import { useCallback, useEffect, useMemo, useState } from 'react'
-import { castPollVote, fetchPollVotes, type PollVoter } from '../../community/communityPollVotes'
+import {
+  castPollVote,
+  fetchPollVotes,
+  type PollVoteResult,
+  type PollVoter,
+} from '../../community/communityPollVotes'
 import type { CommunityPollData } from '../../community/communityPollTypes'
 import {
   canSeePollResults,
@@ -90,8 +95,12 @@ export function CommunityPollEmbed({ postId, poll, voterId, userDisplayName }: P
   const [showVoters, setShowVoters] = useState(false)
   const [now, setNow] = useState(() => Date.now())
 
+  const [loadError, setLoadError] = useState<string | null>(null)
+
   const settings = poll.settings
-  const optionIds = poll.options.map((o) => o.id)
+  // 12-11: 예전에는 그릴 때마다 새 배열이 만들어져 reload → 그리기 → reload 가 끝없이 돌며
+  // 투표가 있는 글을 여는 동안 Supabase 에 요청을 계속 보냈다.
+  const optionIds = useMemo(() => poll.options.map((o) => o.id), [poll.options])
   const hasVoted = myOptionIds.length > 0
   const ended = getPollStatus(settings, now) === 'ended'
   const showResults = canSeePollResults(settings, hasVoted, now)
@@ -114,17 +123,27 @@ export function CommunityPollEmbed({ postId, poll, voterId, userDisplayName }: P
     return () => window.clearInterval(t)
   }, [])
 
-  const reload = useCallback(async () => {
-    const result = await fetchPollVotes(postId, poll.pollId, optionIds, voterId)
+  const applyResult = useCallback((result: PollVoteResult) => {
     setCounts(result.counts)
     setMyOptionIds(result.myOptionIds)
     setTotal(result.total)
     setVoters(result.voters)
-  }, [postId, poll.pollId, optionIds, voterId])
+    setLoadError(null)
+  }, [])
 
   useEffect(() => {
-    void reload()
-  }, [reload])
+    let cancelled = false
+    fetchPollVotes(postId, poll.pollId, optionIds, voterId)
+      .then((result) => {
+        if (!cancelled) applyResult(result)
+      })
+      .catch(() => {
+        if (!cancelled) setLoadError('투표 결과를 불러오지 못했습니다. 잠시 후 다시 열어 주세요.')
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [postId, poll.pollId, optionIds, voterId, applyResult])
 
   const votersByOption = useMemo(() => {
     const map: Record<string, PollVoter[]> = {}
@@ -142,7 +161,7 @@ export function CommunityPollEmbed({ postId, poll, voterId, userDisplayName }: P
     setBusy(true)
     try {
       await castPollVote(postId, poll.pollId, optionId, voterId, userDisplayName.trim(), settings)
-      await reload()
+      applyResult(await fetchPollVotes(postId, poll.pollId, optionIds, voterId))
     } catch (e) {
       alert(e instanceof Error ? e.message : '\ud22c\ud45c\uc5d0 \uc2e4\ud328\ud588\uc2b5\ub2c8\ub2e4.')
     } finally {
@@ -236,6 +255,18 @@ export function CommunityPollEmbed({ postId, poll, voterId, userDisplayName }: P
               </li>
             ))}
           </ul>
+        ) : null}
+
+        {loadError ? (
+          <p className="mt-4 text-xs text-danger" role="alert">
+            {loadError}
+          </p>
+        ) : null}
+
+        {!userDisplayName?.trim() && !ended ? (
+          <p className="mt-4 text-xs text-text-soft">
+            투표하려면 먼저 닉네임이 있어야 합니다. 로그인하거나, 아래 댓글 칸에 닉네임을 적어 주세요.
+          </p>
         ) : null}
 
         {!showResults ? (

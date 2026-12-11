@@ -62,7 +62,7 @@ describe("coverage-aware month closing and alerts", () => {
     expect(items.find((item) => item.id === "sync")?.done).toBe(true);
     expect(items.find((item) => item.id === "fx")?.done).toBe(false);
     const alerts = detectAnomalies(data, "2026-09", connected);
-    expect(alerts.some((alert) => alert.id === "fx-missing")).toBe(true);
+    expect(alerts.some((alert) => alert.id === "fx-missing:2026-09")).toBe(true);
     expect(alerts.some((alert) => alert.id.startsWith("settled-missing:"))).toBe(false);
   });
 
@@ -77,5 +77,13 @@ describe("coverage-aware month closing and alerts", () => {
     const data = emptyData(); data.rows = [row("apple", "estimate")];
     expect(detectAnomalies(data, "2026-09", connected, ["settled-missing:2026-08:apple"]).some((alert) => alert.id === "settled-missing:2026-09:apple")).toBe(true);
     expect(detectAnomalies(data, "2026-09", connected, ["settled-missing:2026-09:apple"]).some((alert) => alert.id === "settled-missing:2026-09:apple")).toBe(false);
+  });
+});
+
+describe("alert dismissal per month", () => {
+  it("keeps showing a month's alert after the same alert was dismissed for another month", () => {
+    const data = { ...emptyData(), rows: [] };
+    expect(detectAnomalies(data, "2026-10", null, ["no-rows-month:2026-09"]).some((alert) => alert.id === "no-rows-month:2026-10")).toBe(true);
+    expect(detectAnomalies(data, "2026-10", null, ["no-rows-month:2026-10"]).some((alert) => alert.id === "no-rows-month:2026-10")).toBe(false);
   });
 });

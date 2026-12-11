@@ -74,12 +74,17 @@ export function BulkListPicker({
     if (!el) return
     const rect = el.getBoundingClientRect()
     let left = rect.right + PANEL_GAP
-    const top = rect.top
+    let top = rect.top
     const vw = typeof window !== 'undefined' ? window.innerWidth : 800
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 600
     if (left + PANEL_MAX_W > vw - PANEL_GAP) {
       left = Math.max(PANEL_GAP, rect.left - PANEL_MAX_W - PANEL_GAP)
     }
     if (left < PANEL_GAP) left = PANEL_GAP
+    // 화면 아래쪽 칸에서 열면 목록이 화면 밖으로 잘리지 않게 위로 올림
+    if (top + PANEL_MAX_H > vh - PANEL_GAP) {
+      top = Math.max(PANEL_GAP, vh - PANEL_MAX_H - PANEL_GAP)
+    }
     setPos({ top, left })
   }, [])
 
@@ -225,13 +230,13 @@ export function BulkListPicker({
           maxWidth: PANEL_MAX_W,
           overflowY: 'auto',
           zIndex: 10000,
-          background: 'white',
-          border: '1px solid rgba(0,0,0,0.1)',
           borderRadius: '10px',
           boxShadow:
             '0 8px 24px rgba(0,0,0,0.1), 0 2px 8px rgba(0,0,0,0.06)',
           padding: '4px',
         }}
+        // 예전엔 배경을 흰색으로 박아 두어 어두운 화면에서 글자가 안 보였다
+        className="border border-border-subtle bg-surface-raised text-text-primary"
         onKeyDown={onListKeyDown}
       >
         {rowsList.map((row: BulkListPickerRow, idx: number) => {

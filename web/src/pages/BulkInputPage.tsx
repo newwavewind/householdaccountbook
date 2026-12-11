@@ -38,6 +38,21 @@ function hydrateState(nowYear: number): InputPageState {
 const YEAR_NAV_MIN = 1
 const YEAR_NAV_MAX = 9999
 
+const AUTO_CONFIRM_KEY = 'gaegyeobu-bulk-auto-confirm-v1'
+/** 예전 판이 남긴 「자동 확인한 달」 — 처음 열 때 한 번 읽고 지움 */
+const AUTO_CONFIRM_MONTH_KEY = 'gaegyeobu-bulk-auto-confirm-month-v1'
+
+function peekAutoConfirmMonth(): number | null {
+  try {
+    const raw = localStorage.getItem(AUTO_CONFIRM_MONTH_KEY)
+    if (raw == null) return null
+    const mi = Number(raw)
+    return Number.isInteger(mi) && mi >= 0 && mi <= 11 ? mi : null
+  } catch {
+    return null
+  }
+}
+
 export default function BulkInputPage() {
   const now = useMemo(() => new Date(), [])
   const nowYear = now.getFullYear()
@@ -49,13 +64,24 @@ export default function BulkInputPage() {
 
   const inputPanelRef = useRef<HTMLDivElement | null>(null)
   const [activeMonthIndex, setActiveMonthIndex] = useState<number>(() => {
-    const initial = hydrateState(nowYear)
-    return initial.year === nowYear ? nowMonth : 0
+    const saved = peekAutoConfirmMonth()
+    if (saved != null) return saved
+    return st.year === nowYear ? nowMonth : 0
   })
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem(AUTO_CONFIRM_MONTH_KEY)
+    } catch {
+      /* ignore */
+    }
+  }, [])
 
   const applyYearChoice = useCallback((y: number) => {
     if (!Number.isFinite(y)) return
     const yi = Math.min(YEAR_NAV_MAX, Math.max(YEAR_NAV_MIN, Math.trunc(y)))
+    // 해를 옮기면 이번 해는 이번 달, 다른 해는 1월부터
+    setActiveMonthIndex(yi === nowYear ? nowMonth : 0)
     setSt((prev) => ({
       year: yi,
       years:
@@ -66,7 +92,7 @@ export default function BulkInputPage() {
             }
           : prev.years,
     }))
-  }, [])
+  }, [nowYear, nowMonth])
 
   const canGoOlder = year > YEAR_NAV_MIN
   const canGoNewer = year < YEAR_NAV_MAX
@@ -88,32 +114,16 @@ export default function BulkInputPage() {
 
   const syncReady =
     syncState.mode !== 'cloud' || syncState.status === 'ready'
+  const syncLoading =
+    syncState.mode === 'cloud' && syncState.status === 'loading'
 
   useEffect(() => {
     // Supabase 로딩 중에는 동기화 생략 (미확인 초안 보호)
-    if (syncState.mode === 'cloud' && syncState.status === 'loading') return
+    if (syncLoading) return
     startTransition(() => {
       setSt((prev) => reconcileYearsFromLedger(prev, transactions, syncReady))
     })
-  }, [transactions, syncReady])
-
-  useEffect(() => {
-    setActiveMonthIndex(year === nowYear ? nowMonth : 0)
-  }, [year, nowYear, nowMonth])
-
-  // auto-confirm 직후 월 선택이 이번 달로 덮이지 않도록 한 번 더 맞춤
-  useEffect(() => {
-    const KEY = 'gaegyeobu-bulk-auto-confirm-month-v1'
-    try {
-      const raw = localStorage.getItem(KEY)
-      if (raw == null) return
-      const mi = Number(raw)
-      localStorage.removeItem(KEY)
-      if (Number.isFinite(mi) && mi >= 0 && mi <= 11) setActiveMonthIndex(mi)
-    } catch {
-      /* ignore */
-    }
-  }, [year])
+  }, [transactions, syncReady, syncLoading])
 
   const monthDraftLedgerCmp = useMemo(
     () =>
@@ -140,7 +150,7 @@ export default function BulkInputPage() {
 
   /** rows를 직접 받아 처리 — MonthInputSection이 rowsRef.current(최신)를 전달하므로 stale 없음 */
   const applyMonth = useCallback((latestRows: BulkDraftRow[], monthIndex: number, silent = false) => {
-    const { ok, skippedCard, skippedDay } = draftsToTransactions(
+    const { ok, cardMissing, skippedDay } = draftsToTransactions(
       year,
       monthIndex,
       latestRows,
@@ -181,8 +191,8 @@ export default function BulkInputPage() {
       const parts = [
         `${replacement.length}건으로 ${year}년 ${monthIndex + 1}월 장부 줄을 교체했고, 표와 같은 내용으로 맞춰 두었습니다.`,
       ]
-      if (skippedDay) parts.push(`무효 일 ${skippedDay}건`)
-      if (skippedCard) parts.push(`카드 미선택 ${skippedCard}건`)
+      if (skippedDay) parts.push(`그 달에 없는 날짜라 뺀 줄 ${skippedDay}건`)
+      if (cardMissing) parts.push(`카드사를 고르지 않은 줄 ${cardMissing}건`)
       window.alert(parts.join('\n'))
     } else {
       setSt((prev) => {
@@ -205,9 +215,8 @@ export default function BulkInputPage() {
    * localStorage `gaegyeobu-bulk-auto-confirm-v1` =
    * { year, monthIndex, rows: BulkDraftRow[] } (작업 빈 줄 없이 데이터 줄만)
    */
-  useEffect(() => {
-    if (!syncReady) return
-    const KEY = 'gaegyeobu-bulk-auto-confirm-v1'
+  const runAutoConfirm = useCallback(() => {
+    const KEY = AUTO_CONFIRM_KEY
     try {
       const raw = localStorage.getItem(KEY)
       if (!raw) return
@@ -247,11 +256,7 @@ export default function BulkInputPage() {
           memberName: typeof o.memberName === 'string' ? o.memberName : '',
         } satisfies BulkDraftRow
       })
-      try {
-        localStorage.setItem('gaegyeobu-bulk-auto-confirm-month-v1', String(mi))
-      } catch {
-        /* ignore */
-      }
+      if (!Number.isInteger(mi) || mi < 0 || mi > 11) return
       setActiveMonthIndex(mi)
       const rows = [emptyDraftRow(), ...dataRows]
       applyMonth(rows, mi, true)
@@ -262,7 +267,14 @@ export default function BulkInputPage() {
         /* ignore */
       }
     }
-  }, [syncReady, year, applyMonth])
+  }, [year, applyMonth])
+
+  // 장부 동기화가 끝난 뒤 한 번 처리 (바깥 저장소를 읽는 일이라 그린 뒤 타이머로 돌림)
+  useEffect(() => {
+    if (!syncReady) return
+    const t = window.setTimeout(runAutoConfirm, 0)
+    return () => window.clearTimeout(t)
+  }, [syncReady, runAutoConfirm])
 
   return (
     <main className="mx-auto max-w-5xl px-3 pb-20 pt-4 sm:px-4 md:px-6">

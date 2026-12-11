@@ -32,6 +32,11 @@ export function googleServiceAccount(): { client_email: string; private_key: str
   return null
 }
 
+/** Cloudflare Workers identify themselves here; Node reports "Node.js/<version>". */
+export function isWorkersRuntime(): boolean {
+  return typeof navigator !== 'undefined' && navigator.userAgent === 'Cloudflare-Workers'
+}
+
 export function isCloudRuntime(): boolean {
-  return Boolean(process.env.VERCEL || process.env.REVENUE_CLOUD === '1')
+  return Boolean(process.env.VERCEL || process.env.REVENUE_CLOUD === '1' || isWorkersRuntime())
 }

@@ -4,7 +4,8 @@ import { expect, it } from "vitest";
 import { emptyData } from "./model";
 import { dailyRevenue, dailyRanking } from "./dailyRevenue";
 import { parseReport, mergeReports } from "./imports";
-import { paidSaleRows, saleRecordLabel, saleTime, RevenueSaleRecords } from "./RevenueSaleDetails";
+import { RevenueSaleRecords } from "./RevenueSaleDetails";
+import { paidSaleRows, saleRecordLabel, saleTime } from "./saleRecords";
 import type { RevenueRow, StoreDocument } from "./types";
 const apple: RevenueRow = {id:"a",reportKey:"apple-sales:2026-09-15",date:"2026-09-15",period:"2026-09",appId:"apple:a",appName:"주택관리사",productName:"주택관리사 기출",platform:"apple",country:"KR",currency:"KRW",proceedsCurrency:"KRW",gross:14700,refunds:0,fee:null,tax:null,proceeds:10692,units:3,basis:"estimate",taxClass:"unreviewed"};
 it("keeps Apple aggregates without inventing individual orders",()=>{

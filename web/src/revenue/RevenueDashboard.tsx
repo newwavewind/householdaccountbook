@@ -4,6 +4,7 @@ import { summarizePeriodCoverage, summarizeRangeCoverage } from "./completeness"
 import { summarizeRevenueIncome, summarizeRevenueIncomeRange } from "./revenueIncome";
 import { getStoreIncomeStatus } from "./incomeStatus";
 import { estimateBands } from "./estimateBand";
+import { RevenueTrendChart } from "./RevenueTrendChart";
 import type { Basis, RevenueData } from "./types";
 
 const cash = (value: number) => `₩${money(value)}`;
@@ -32,11 +33,7 @@ export function RevenueDashboard({ data, busy, onMonth, onPayouts, onReports, re
   const { bands: estimateRanges, gaps: estimateGaps } = useMemo(() => estimateBands(data), [data]);
   const allMonths = [...new Set([currentMonth(), ...months, ...received.map(p => p.receivedDate.slice(0, 7))])].sort().reverse();
   const periods = allMonths.map(month => summarizePeriodCoverage(data, month));
-  const detailMonth = expandedMonth === undefined
-    ? periods.find(p => p.month < currentMonth() && p.salesRows.length)?.month
-    : expandedMonth;
-  const series = periods.slice(0, 8).reverse().map(p => ({ month: p.month, value: p.sales.gross, known: p.completeSales }));
-  const max = Math.max(...series.filter(p => p.known).map(p => Math.abs(p.value)), 1);
+  const detailMonth = expandedMonth;
   const imported = data.imports.filter(i => i.source === "cache").length;
   const lastSuccess = data.logs.find(l => l.status === "success" && (l.detail?.documents ?? 0) > 0);
   return <div className="rd-dashboard">
@@ -60,12 +57,8 @@ export function RevenueDashboard({ data, busy, onMonth, onPayouts, onReports, re
         {estimateGaps.length > 0 && <p className="rd-estimate-gap">{estimateGaps.map(gap => `${monthLabel(gap.month)} ${platformName[gap.platform]}`).join(" · ")} 예상은 비교할 확정 월이 부족해 구간을 계산하지 못했어요.</p>}
         <div className="rd-hero-foot"><span>실제 입금액은 별도로 확인하세요.</span><button onClick={onReports}>수집 현황 ↗</button></div>
       </div>
-      <div className="rd-mini-chart" aria-label="최근 월별 판매액 흐름">
-        <div className="rd-chart-caption"><span>월별 판매액</span><span>환불·수수료 차감 전</span></div>
-        <div className="rd-mini-bars">{series.map(p => <button key={p.month} onClick={() => onMonth(p.month, "estimate")} aria-label={`${monthLabel(p.month)}, ${p.known ? cash(p.value) : "판매액 미집계"}`}><div><i className={!p.known ? "is-empty" : p.value < 0 ? "is-negative" : ""} style={{ height: p.known ? `${Math.max(3, Math.abs(p.value) / max * 100)}%` : "3px" }} /></div><span>{Number(p.month.slice(5))}월</span></button>)}</div>
-        <p className="rd-chart-note">자료·환율이 확인된 월만 표시합니다.</p>
-      </div>
     </section>
+    <RevenueTrendChart data={data} onMonth={month => onMonth(month, "estimate")} />
     <section className="rd-metrics" aria-label="전체 기간 금액 구분">
       <article><div><span className="rd-metric-icon">↗</span><span>{coverage.completeSales ? "전체 판매액" : "확인된 판매액"}</span><span className="rd-mini-tag">환불 전</span></div><strong>{salesRows.length ? cash(sales.gross) : "—"}</strong><p>{!coverage.completeSales ? "수집 자료 중 환산 가능한 판매액 소계" : "고객 결제액 · 환불·수수료 차감 전"}</p>{salesRows.length > 0 && <p>환불 {cash(sales.refunds)} · 차감 후 {cash(sales.gross - sales.refunds)}{!coverage.completeSales ? " (확인분)" : ""}</p>}</article>
       <article><div><span className="rd-metric-icon">↙</span><span>실제로 받은 금액</span></div><strong>{received.length ? cash(received.reduce((n,p) => n + p.received, 0)) : "—"}</strong><button onClick={onPayouts}>{received.length || readOnly ? "입금 내역 확인" : "입금 기록 추가"} <span>→</span></button></article>

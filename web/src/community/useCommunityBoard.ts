@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { communityBackendMode } from '../lib/communityBackend'
 import {
@@ -11,33 +11,36 @@ import {
   type CommunitySearchScope,
 } from './boardConstants'
 import { totalPages } from './postListQuery'
-import { readMockSession } from './mockSessionStorage'
-import { resolveCommunityRepository } from './repository'
 import type { CommunityPost } from './types'
-import { useCommunityAuth } from './CommunityAuthContext'
+import { useCommunityRepository } from './useCommunityPosts'
 
 export function useCommunityBoard() {
-  const auth = useCommunityAuth()
   const [searchParams, setSearchParams] = useSearchParams()
 
   const tab = parseBoardTab(searchParams.get('tab'))
-  const page = Math.max(1, Number(searchParams.get('page')) || 1)
+  const page = Math.max(1, Math.floor(Number(searchParams.get('page'))) || 1)
   const pageSize = parsePageSize(searchParams.get('size'))
   const search = (searchParams.get('q') ?? '').trim()
   const searchScope = parseSearchScope(searchParams.get('scope'))
   const [searchDraft, setSearchDraft] = useState(search)
   const [searchScopeDraft, setSearchScopeDraft] = useState(searchScope)
+  // 주소의 검색어가 바뀌면(뒤로 가기 등) 입력 칸도 따라간다
+  const [syncedSearch, setSyncedSearch] = useState({ search, searchScope })
+  if (syncedSearch.search !== search || syncedSearch.searchScope !== searchScope) {
+    setSyncedSearch({ search, searchScope })
+    setSearchDraft(search)
+    setSearchScopeDraft(searchScope)
+  }
 
   const [items, setItems] = useState<CommunityPost[]>([])
   const [total, setTotal] = useState(0)
-  const [busy, setBusy] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [reloadTick, setReloadTick] = useState(0)
+  const queryKey = JSON.stringify([tab, page, pageSize, search, searchScope, reloadTick])
+  const [loadedKey, setLoadedKey] = useState<string | null>(null)
+  const busy = loadedKey !== queryKey
 
-  const repo = useMemo(
-    () => resolveCommunityRepository(readMockSession()),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [auth.role, auth.user?.id],
-  )
+  const repo = useCommunityRepository()
 
   const pageCount = totalPages(total, pageSize)
 
@@ -87,22 +90,22 @@ export function useCommunityBoard() {
         page: '1',
       })
     },
-    [patchParams],
+    [patchParams, setSearchScopeDraft],
   )
 
-  const submitSearch = useCallback(() => {
+  const submitSearch = () => {
     patchParams({
       q: searchDraft.trim() || null,
       scope: searchScopeDraft === 'both' ? null : searchScopeDraft,
       page: '1',
     })
-  }, [patchParams, searchDraft, searchScopeDraft])
+  }
 
-  const refresh = useCallback(async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      const result = await repo.listPosts({
+  // 요청이 겹치면 늦게 끝난 앞 요청이 새 목록을 덮지 않게 한다
+  useEffect(() => {
+    let cancelled = false
+    repo
+      .listPosts({
         includeHidden: false,
         tab,
         page,
@@ -110,31 +113,37 @@ export function useCommunityBoard() {
         search,
         searchScope,
       })
-      setItems(result.items)
-      setTotal(result.total)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : '목록을 불러오지 못했습니다.')
-      setItems([])
-      setTotal(0)
-    } finally {
-      setBusy(false)
+      .then((result) => {
+        if (cancelled) return
+        setItems(result.items)
+        setTotal(result.total)
+        setError(null)
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return
+        setError(e instanceof Error ? e.message : '목록을 불러오지 못했습니다.')
+        setItems([])
+        setTotal(0)
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedKey(queryKey)
+      })
+    return () => {
+      cancelled = true
     }
-  }, [repo, tab, page, pageSize, search, searchScope])
+  }, [repo, tab, page, pageSize, search, searchScope, queryKey])
 
-  useEffect(() => {
-    setSearchDraft(search)
-    setSearchScopeDraft(searchScope)
-  }, [search, searchScope])
+  const refresh = useCallback(async () => {
+    setReloadTick((t) => t + 1)
+  }, [setReloadTick])
 
+  // 12-11: 예전에는 목록을 받기 전(전체 0개)에 이 검사가 돌아 ?page=3 같은 주소가 늘 1쪽으로 돌아갔다.
   useEffect(() => {
-    void refresh()
-  }, [refresh])
-
-  useEffect(() => {
+    if (busy || error) return
     if (page > pageCount) {
       patchParams({ page: String(pageCount) })
     }
-  }, [page, pageCount, patchParams])
+  }, [busy, error, page, pageCount, patchParams])
 
   return {
     items,

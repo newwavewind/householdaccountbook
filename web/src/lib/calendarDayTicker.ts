@@ -11,7 +11,8 @@ export function buildLedgerContentLines(
   rollup: DayRollup | undefined,
 ): TickerSegment[] {
   if (!rollup) return []
-  return rollup.memoLines.map((memo) => ({ id: `memo-${memo}`, text: memo }))
+  // 같은 날 같은 메모가 두 번 있어도 React key 가 겹치지 않게 순번을 붙임
+  return rollup.memoLines.map((memo, i) => ({ id: `memo-${i}-${memo}`, text: memo }))
 }
 
 export type LedgerAmountSummary = {
@@ -48,8 +49,8 @@ export function buildCalendarContentLines(opts: {
   for (const row of opts.eventRows) {
     lines.push({ id: `event-${row.id}`, text: row.text })
   }
-  for (const title of opts.ddayTitles) {
-    lines.push({ id: `dday-${title}`, text: `D ${title}` })
-  }
+  opts.ddayTitles.forEach((title, i) => {
+    lines.push({ id: `dday-${i}-${title}`, text: `D ${title}` })
+  })
   return lines
 }

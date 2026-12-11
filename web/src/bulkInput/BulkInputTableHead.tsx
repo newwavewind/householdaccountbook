@@ -1,7 +1,5 @@
-import {
-  BulkInputTableColGroup,
-  bulkThClass,
-} from './bulkInputTableLayout'
+import { BulkInputTableColGroup } from './BulkInputTableColGroup'
+import { bulkThClass } from './bulkInputTableLayout'
 
 type Props = {
   showMembers: boolean

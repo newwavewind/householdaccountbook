@@ -1,10 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import {
-  CalendarDecoOverlay,
-  calendarDecoHostClass,
-} from '../calendar/CalendarDecoOverlay'
-import { useCalendarDecoration } from '../calendar/CalendarDecorationContext'
+import { CalendarDecoOverlay } from '../calendar/CalendarDecoOverlay'
+import { calendarDecoHostClass } from '../calendar/calendarDecorationStyles'
+import { useCalendarDecoration } from '../calendar/calendarDecorationContextObject'
 import { MarqueeTicker, type MarqueeSegment } from '../components/MarqueeTicker'
 import type { DdaySummaryLine } from './ddayCompute'
 

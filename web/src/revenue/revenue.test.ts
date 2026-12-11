@@ -546,7 +546,7 @@ describe("data quality indicators", () => {
   it("does not use a prior month's extra settled reports to create a false sales-drop alert", () => {
     const d = emptyData();
     d.rows = [row({ id: "current-sales", basis: "estimate" }), row({ id: "previous-sales", basis: "estimate", period: "2026-06" }), row({ id: "previous-final", basis: "settled", period: "2026-06", gross: 99000, proceeds: 90000 })];
-    expect(detectAnomalies(d, "2026-07", null).some((a) => a.id === "revenue-drop-50")).toBe(false);
+    expect(detectAnomalies(d, "2026-07", null).some((a) => a.id === "revenue-drop-50:2026-07")).toBe(false);
   });
   it("does not mark month-close revenue and FX complete using estimates or a partial sync log", () => {
     const d = emptyData(); d.rows = [row({ basis: "estimate" })];

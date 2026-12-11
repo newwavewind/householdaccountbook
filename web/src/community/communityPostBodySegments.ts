@@ -1,5 +1,9 @@
 ﻿import { parsePollData, type CommunityPollData } from './communityPollTypes'
-import { sanitizeCommunityPostHtml } from '../lib/communityPostHtml'
+import {
+  isYoutubeVideoId,
+  parseInertHtml,
+  sanitizeCommunityPostHtml,
+} from '../lib/communityPostHtml'
 
 export type PostBodySegment =
   | { type: 'html'; html: string }
@@ -10,18 +14,18 @@ export function parseCommunityPostBodySegments(body: string): PostBodySegment[] 
   const raw = (body ?? '').trim()
   if (!raw) return []
 
-  if (typeof document === 'undefined') {
-    return [{ type: 'html', html: sanitizeCommunityPostHtml(raw) }]
+  const safe = sanitizeCommunityPostHtml(raw)
+  // 이미지가 미리 내려받아지지 않는 template 조각에서 나눈다.
+  const wrapper = parseInertHtml(safe)
+  if (!wrapper) {
+    return [{ type: 'html', html: safe }]
   }
-
-  const wrapper = document.createElement('div')
-  wrapper.innerHTML = sanitizeCommunityPostHtml(raw)
   const segments: PostBodySegment[] = []
 
   const flushHtml = (nodes: Node[]) => {
     if (!nodes.length) return
-    const box = document.createElement('div')
-    for (const n of nodes) box.appendChild(n.cloneNode(true))
+    const box = document.createElement('template')
+    for (const n of nodes) box.content.appendChild(n.cloneNode(true))
     const html = box.innerHTML.trim()
     if (html) segments.push({ type: 'html', html })
   }
@@ -41,7 +45,7 @@ export function parseCommunityPostBodySegments(body: string): PostBodySegment[] 
         flushHtml(buffer)
         buffer = []
         const videoId = el.getAttribute('data-video-id')
-        if (videoId) segments.push({ type: 'youtube', videoId })
+        if (isYoutubeVideoId(videoId)) segments.push({ type: 'youtube', videoId })
         continue
       }
     }
@@ -50,8 +54,7 @@ export function parseCommunityPostBodySegments(body: string): PostBodySegment[] 
   flushHtml(buffer)
 
   if (!segments.length) {
-    return [{ type: 'html', html: sanitizeCommunityPostHtml(raw) }]
+    return [{ type: 'html', html: safe }]
   }
   return segments
 }
-

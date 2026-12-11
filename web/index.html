@@ -3,22 +3,30 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <!-- GitHub Pages SPA redirect restore -->
-    <script>
-      (function() {
-        var redirect = sessionStorage.getItem('spa-redirect');
-        if (redirect) {
-          sessionStorage.removeItem('spa-redirect');
-          var url = new URL(redirect);
-          window.history.replaceState(null, '', url.pathname + url.search + url.hash);
-        }
-      })();
-    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
       content="MJ가계부 — 수입·지출을 간편하게 기록하는 가계부 앱입니다."
     />
+    <meta name="application-name" content="MJ가계부" />
+    <!-- 아래 스크립트가 어두운 화면일 때 이 두 값을 바꾼다(스크립트보다 먼저 있어야 함) -->
+    <meta name="theme-color" content="#f2f0eb" />
+    <meta name="color-scheme" content="light" />
+    <!-- GitHub Pages 거울 배포(404.html)에서 넘어온 깊은 주소 되살리기 -->
+    <script>
+      (function () {
+        try {
+          var redirect = sessionStorage.getItem('spa-redirect');
+          if (redirect) {
+            sessionStorage.removeItem('spa-redirect');
+            var url = new URL(redirect);
+            if (url.origin === location.origin) {
+              window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+            }
+          }
+        } catch (e) {}
+      })();
+    </script>
     <script>
       (function () {
         try {
@@ -38,12 +46,14 @@
           document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
           var metaScheme = document.querySelector('meta[name="color-scheme"]');
           if (metaScheme) metaScheme.setAttribute('content', dark ? 'dark' : 'light');
+          var light = { theme1: '#f2f0eb', theme2: '#f5f5f5', theme3: '#eeefe9' };
+          var darkColors = { theme1: '#141414', theme2: '#121212', theme3: '#131816' };
+          var themeKey = t2 ? 'theme2' : t3 ? 'theme3' : 'theme1';
+          var metaTheme = document.querySelector('meta[name="theme-color"]');
+          if (metaTheme) metaTheme.setAttribute('content', (dark ? darkColors : light)[themeKey]);
         } catch (e) {}
       })();
     </script>
-    <meta name="application-name" content="MJ가계부" />
-    <meta name="theme-color" content="#f2f0eb" />
-    <meta name="color-scheme" content="light" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -54,6 +64,7 @@
   </head>
   <body>
     <div id="root"></div>
+    <noscript>MJ가계부를 쓰려면 브라우저에서 자바스크립트를 켜 주세요.</noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

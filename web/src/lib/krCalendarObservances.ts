@@ -5,7 +5,6 @@ export type { CalendarLabelEntry } from './calendarLabelTypes'
 
 /** 법정 공휴일이 아닌 고정 기념일 (MM-DD) */
 const FIXED_OBSERVANCES: { mmdd: string; name: string }[] = [
-  { mmdd: '03-03', name: '삼짇날' },
   { mmdd: '04-05', name: '식목일' },
   { mmdd: '04-20', name: '장애인의 날' },
   { mmdd: '04-28', name: '충무공 탄신일' },
@@ -27,6 +26,8 @@ const LUNAR_OBSERVANCES: {
   name: string
 }[] = [
   { lunarMonth: 1, lunarDay: 15, lunarLeap: false, name: '정월대보름' },
+  // 삼짇날은 음력 3월 3일 (양력 3월 3일로 잘못 표시되던 것)
+  { lunarMonth: 3, lunarDay: 3, lunarLeap: false, name: '삼짇날' },
   { lunarMonth: 5, lunarDay: 5, lunarLeap: false, name: '단오' },
   { lunarMonth: 7, lunarDay: 7, lunarLeap: false, name: '칠석' },
 ]

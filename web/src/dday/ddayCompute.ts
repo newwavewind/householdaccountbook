@@ -42,34 +42,63 @@ export function daysUntilAnnual(month: number, day: number): number {
   return diffCalendarDaysFromToday(iso)
 }
 
+function startOfDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
+}
+
+/** birth 에서 n개월 뒤 같은 날 (없는 날이면 그달 말일) */
+function addMonthsClamped(birth: Date, months: number): Date {
+  const y = birth.getFullYear()
+  const m = birth.getMonth() + months
+  const last = new Date(y, m + 1, 0).getDate()
+  return new Date(y, m, Math.min(birth.getDate(), last))
+}
+
+/** 그해 month/day 가 없으면(2월 29일·4월 31일 등) 그달 말일 */
+function clampedDayInYear(year: number, month: number, day: number): number {
+  return Math.min(day, new Date(year, month, 0).getDate())
+}
+
 export function babyAgeDetail(birthIso: string, from: Date = new Date()) {
-  const birth = atNoon(birthIso)
-  const start = new Date(from.getFullYear(), from.getMonth(), from.getDate())
-  if (birth > start) {
+  const birth = startOfDay(atNoon(birthIso))
+  const today = startOfDay(from)
+  if (birth > today) {
     return { months: 0, days: 0, label: '출생 전' }
   }
   let months =
-    (from.getFullYear() - birth.getFullYear()) * 12 +
-    (from.getMonth() - birth.getMonth())
-  let rem = from.getDate() - birth.getDate()
-  if (rem < 0) {
+    (today.getFullYear() - birth.getFullYear()) * 12 +
+    (today.getMonth() - birth.getMonth())
+  let anchor = addMonthsClamped(birth, months)
+  if (anchor > today) {
     months -= 1
-    const prevM = new Date(from.getFullYear(), from.getMonth(), 0)
-    rem += prevM.getDate()
+    anchor = addMonthsClamped(birth, months)
   }
+  const days = Math.round((today.getTime() - anchor.getTime()) / 86_400_000)
   return {
     months,
-    days: rem,
-    label: `${months}개월 ${rem}일`,
+    days,
+    label: `${months}개월 ${days}일`,
   }
 }
 
-/** 다음 생일까지 일수 */
+/** 다음 생일까지 일수 (아직 태어나기 전이면 태어날 날까지) */
 export function daysUntilBabyBirthday(birthIso: string): number {
+  const toBirth = diffCalendarDaysFromToday(birthIso)
+  if (toBirth >= 0) return toBirth
   const birth = atNoon(birthIso)
   const m = birth.getMonth() + 1
   const d = birth.getDate()
   return daysUntilAnnual(m, d)
+}
+
+/** 생일 당일 문구: 태어난 날 · 돌 · N번째 생일 */
+function babyBirthdayWord(birthIso: string): string {
+  const birth = atNoon(birthIso)
+  const now = new Date()
+  const years = now.getFullYear() - birth.getFullYear()
+  if (years <= 0) return '태어난 날'
+  if (years === 1) return '돌'
+  return `${years}번째 생일`
 }
 
 export type DdaySummaryLine = {
@@ -97,6 +126,7 @@ export function buildDdaySummaryLines(events: DdayEvent[]): DdaySummaryLine[] {
           e.lunarDay,
           e.lunarLeap,
         )
+        if (!nextS) continue
         const iso = `${nextS.getFullYear()}-${String(nextS.getMonth() + 1).padStart(2, '0')}-${String(nextS.getDate()).padStart(2, '0')}`
         const days = diffCalendarDaysFromToday(iso)
         const lm = formatLunarMd(e.lunarMonth, e.lunarDay, e.lunarLeap)
@@ -136,8 +166,10 @@ export function buildDdaySummaryLines(events: DdayEvent[]): DdaySummaryLine[] {
         kind: e.kind,
         text:
           untilBirth === 0
-            ? `${e.title} 돌 · ${age.label}`
-            : `${e.title} ${age.label} · 생일 ${formatDdayShort(untilBirth)}`,
+            ? `${e.title} ${babyBirthdayWord(e.birthDate)} · ${age.label}`
+            : age.label === '출생 전'
+              ? `${e.title} 출생 예정 ${formatDdayShort(untilBirth)}`
+              : `${e.title} ${age.label} · 생일 ${formatDdayShort(untilBirth)}`,
         sortKey: sortKeyForDays(untilBirth),
       })
     } else if (e.kind === 'exam' || e.kind === 'custom') {
@@ -165,7 +197,7 @@ export function formatDdayShort(days: number): string {
 }
 
 export function calendarDayMatchesEvent(iso: string, e: DdayEvent): boolean {
-  const [, im, id] = iso.split('-').map(Number)
+  const [iy, im, id] = iso.split('-').map(Number) as [number, number, number]
   if (e.kind === 'birthday' || e.kind === 'couple') {
     if (e.dateBasis === 'lunar') {
       return solarIsoMatchesLunarAnnual(
@@ -175,11 +207,14 @@ export function calendarDayMatchesEvent(iso: string, e: DdayEvent): boolean {
         e.lunarLeap,
       )
     }
-    return im === e.month && id === e.day
+    // 2월 29일 기념일은 평년에 2월 28일로 (요약 줄과 같은 날)
+    return im === e.month && id === clampedDayInYear(iy, e.month, e.day)
   }
   if (e.kind === 'baby') {
+    if (iso < e.birthDate) return false
     const b = atNoon(e.birthDate)
-    return im === b.getMonth() + 1 && id === b.getDate()
+    const bm = b.getMonth() + 1
+    return im === bm && id === clampedDayInYear(iy, bm, b.getDate())
   }
   if (e.kind === 'exam' || e.kind === 'custom') {
     return e.targetDate === iso

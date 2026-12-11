@@ -80,3 +80,28 @@ describe('getCalendarDayLabels', () => {
     expect(getCalendarDayLabels('2026-02-19')?.text ?? '').not.toContain('설날')
   })
 })
+
+describe('2027 공휴일(관보 자료와 같게)', () => {
+  it('노동절·제헌절 대체공휴일', () => {
+    expect(getCalendarDayLabels('2027-05-03')?.text).toContain('대체공휴일(노동절)')
+    expect(getCalendarDayLabels('2027-07-19')?.text).toContain('대체공휴일(제헌절)')
+  })
+})
+
+describe('24절기 날짜(한국천문연구원 발표와 같게)', () => {
+  it('2024·2025 근사식이 하루씩 틀리던 절기', () => {
+    expect(getCalendarDayLabels('2024-01-20')?.text).toContain('대한')
+    expect(getCalendarDayLabels('2024-12-21')?.text).toContain('동지')
+    expect(getCalendarDayLabels('2025-02-03')?.text).toContain('입춘')
+    expect(getCalendarDayLabels('2025-03-20')?.text).toContain('춘분')
+    expect(getCalendarDayLabels('2025-08-07')?.text).toContain('입추')
+    expect(getCalendarDayLabels('2026-06-21')?.text).toContain('하지')
+  })
+})
+
+describe('삼짇날', () => {
+  it('음력 3월 3일(2026-04-19)에 표시', () => {
+    expect(getCalendarDayLabels('2026-04-19')?.text).toContain('삼짇날')
+    expect(getCalendarDayLabels('2026-03-03')?.text ?? '').not.toContain('삼짇날')
+  })
+})

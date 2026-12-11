@@ -61,9 +61,16 @@ function CollapseIcon({ className = 'size-3.5' }: { className?: string }) {
   )
 }
 
+/** touch=false 면 수정 시각을 그대로 둠(화면 크기에 맞춘 자동 조정 등) */
+export type StickyPatchFn = (
+  id: string,
+  patch: Partial<CalendarStickyNote>,
+  opts?: { touch?: boolean },
+) => void
+
 type PatchProps = {
   note: CalendarStickyNote
-  onPatch: (id: string, patch: Partial<CalendarStickyNote>) => void
+  onPatch: StickyPatchFn
   onRemove: (id: string) => void
   onAddAfter: (afterId: string) => void
 }
@@ -73,7 +80,8 @@ function StickyMemoCompactPreview({
   onResize,
 }: {
   note: CalendarStickyNote
-  onResize: (widthPx: number, heightPx: number) => void
+  /** auto: 내용에 맞춰 저절로 바뀐 크기(수정 시각을 바꾸지 않음) */
+  onResize: (widthPx: number, heightPx: number, auto: boolean) => void
 }) {
   const theme = STICKY_THEMES[note.tint]
   const rawHtml = deriveEditorHtml(note.bodyHtml, note.body)
@@ -97,16 +105,19 @@ function StickyMemoCompactPreview({
     }
   })
   const sizeRef = useRef(size)
-  sizeRef.current = size
+  useLayoutEffect(() => {
+    sizeRef.current = size
+  }, [size])
 
   const applyMeasuredSize = useCallback(
     (w: number, h: number) => {
       const cw = clampCompactMemoWidth(w)
       const ch = clampCompactMemoHeight(h)
       if (sizeRef.current.w === cw && sizeRef.current.h === ch) return
+      sizeRef.current = { w: cw, h: ch }
       setSize({ w: cw, h: ch })
       if (note.widthPx !== cw || note.heightPx !== ch) {
-        onResize(cw, ch)
+        onResize(cw, ch, true)
       }
     },
     [note.widthPx, note.heightPx, onResize],
@@ -146,20 +157,24 @@ function StickyMemoCompactPreview({
         if (edge.includes('w')) w = startW - dx
         if (edge.includes('s')) h = startH + dy
         if (edge.includes('n')) h = startH - dy
-        setSize({
+        const next = {
           w: clampCompactMemoWidth(w),
           h: clampCompactMemoHeight(h),
-        })
+        }
+        sizeRef.current = next
+        setSize(next)
       }
 
       const onUp = () => {
-        target.releasePointerCapture(e.pointerId)
+        if (target.hasPointerCapture(e.pointerId)) {
+          target.releasePointerCapture(e.pointerId)
+        }
         window.removeEventListener('pointermove', onMove)
         window.removeEventListener('pointerup', onUp)
         window.removeEventListener('pointercancel', onUp)
         isResizingRef.current = false
         const { w, h } = sizeRef.current
-        onResize(w, h)
+        if (w !== startW || h !== startH) onResize(w, h, false)
       }
 
       window.addEventListener('pointermove', onMove)
@@ -225,22 +240,37 @@ function StickyMemoExpandedCard({
   const rootRef = useRef<HTMLDivElement>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
+  const pendingBody = useRef<{ bodyHtml: string; body: string } | null>(null)
+  const onPatchRef = useRef(onPatch)
+  useEffect(() => {
+    onPatchRef.current = onPatch
+  }, [onPatch])
+
   const schedulePatch = useCallback(
     (html: string, plain: string) => {
       const safe = sanitizeStickyNoteHtml(html)
+      pendingBody.current = { bodyHtml: safe, body: plain }
       if (saveTimer.current) clearTimeout(saveTimer.current)
       saveTimer.current = setTimeout(() => {
-        onPatch(note.id, { bodyHtml: safe, body: plain })
+        saveTimer.current = null
+        const p = pendingBody.current
+        pendingBody.current = null
+        if (p) onPatchRef.current(note.id, p)
       }, 220)
     },
-    [note.id, onPatch],
+    [note.id],
   )
 
   useEffect(() => {
+    const id = note.id
     return () => {
+      // 접거나 다른 화면으로 가도 마지막 입력(0.2초 안에 친 글자)을 잃지 않게 바로 저장
       if (saveTimer.current) clearTimeout(saveTimer.current)
+      const p = pendingBody.current
+      pendingBody.current = null
+      if (p) onPatchRef.current(id, p)
     }
-  }, [])
+  }, [note.id])
 
   useEffect(() => {
     const onPointerDown = (e: PointerEvent) => {
@@ -332,7 +362,7 @@ type Props = {
   note: CalendarStickyNote
   expanded: boolean
   onToggleExpand: () => void
-  onPatch: (id: string, patch: Partial<CalendarStickyNote>) => void
+  onPatch: StickyPatchFn
   onRemove: (id: string) => void
   onAddAfter: (afterId: string) => void
 }
@@ -350,8 +380,8 @@ export function CalendarStickyMemoCard({
   }, [expanded, onToggleExpand])
 
   const handleResize = useCallback(
-    (widthPx: number, heightPx: number) => {
-      onPatch(note.id, { widthPx, heightPx })
+    (widthPx: number, heightPx: number, auto: boolean) => {
+      onPatch(note.id, { widthPx, heightPx }, { touch: !auto })
     },
     [note.id, onPatch],
   )

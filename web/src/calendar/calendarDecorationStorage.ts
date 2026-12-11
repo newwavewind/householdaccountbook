@@ -146,16 +146,22 @@ export function loadCalendarDecoration(
   }
 }
 
+/** 저장에 성공하면 true (사진이 커서 저장 공간이 모자라면 false) */
 export function saveCalendarDecoration(
   deco: CalendarDecoration,
   householdId?: string | null,
-): void {
+): boolean {
   try {
     localStorage.setItem(storageKey(householdId), JSON.stringify(deco))
+  } catch {
+    return false
+  }
+  try {
     window.dispatchEvent(new Event(CALENDAR_DECO_CHANGED_EVENT))
   } catch {
-    /* ignore quota */
+    /* ignore */
   }
+  return true
 }
 
 export function zoneHasPhoto(zone: CalendarZonePhoto): boolean {
@@ -175,4 +181,9 @@ export function cloneCalendarDecoration(deco: CalendarDecoration): CalendarDecor
       detail: { ...deco.zones.detail },
     },
   }
+}
+
+/** 꾸미기(사진)가 켜져 있는가 */
+export function isCalendarDecorateActive(deco: CalendarDecoration): boolean {
+  return hasCalendarPhoto(deco)
 }

@@ -1,14 +1,12 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
   useState,
   type ReactNode,
 } from 'react'
-import type { CSSProperties } from 'react'
 import { useLedger } from '../hooks/useLedger'
+import { CalendarDecorationContext } from './calendarDecorationContextObject'
 import {
   CALENDAR_DECO_CHANGED_EVENT,
   cloneCalendarDecoration,
@@ -26,44 +24,29 @@ import {
   type CalendarDecoStrength,
 } from './calendarDecorationStyles'
 
-type CalendarDecorationContextValue = {
-  /** 저장·적용된 설정 */
-  decoration: CalendarDecoration
-  /** 패널 미리보기(저장 전) */
-  preview: CalendarDecoration
-  setPreview: (next: CalendarDecoration) => void
-  applyDecoration: (next: CalendarDecoration) => void
-  revertPreview: () => void
-  decorated: boolean
-  hostStyle: CSSProperties | undefined
-  zoneLayerStyle: (
-    zone: CalendarPhotoZone,
-    strength?: CalendarDecoStrength,
-  ) => CSSProperties | undefined
-  zonePhotoActive: (zone: CalendarPhotoZone) => boolean
-}
-
-const CalendarDecorationContext =
-  createContext<CalendarDecorationContextValue | null>(null)
 
 export function CalendarDecorationProvider({ children }: { children: ReactNode }) {
   const { householdId } = useLedger()
   const [decoration, setDecorationState] = useState(() =>
-    loadCalendarDecoration(),
+    loadCalendarDecoration(householdId),
   )
   const [preview, setPreviewState] = useState(() =>
-    cloneCalendarDecoration(loadCalendarDecoration()),
+    cloneCalendarDecoration(loadCalendarDecoration(householdId)),
   )
+  // 가구가 바뀌면(로그인·가구 연결) 그 가구의 꾸미기를 읽음 — 렌더 중 맞춤
+  const [loadedFor, setLoadedFor] = useState(householdId)
+  if (loadedFor !== householdId) {
+    setLoadedFor(householdId)
+    const next = loadCalendarDecoration(householdId)
+    setDecorationState(next)
+    setPreviewState(cloneCalendarDecoration(next))
+  }
 
   const reload = useCallback(() => {
     const next = loadCalendarDecoration(householdId)
     setDecorationState(next)
     setPreviewState(cloneCalendarDecoration(next))
   }, [householdId])
-
-  useEffect(() => {
-    reload()
-  }, [reload])
 
   useEffect(() => {
     const onChange = () => reload()
@@ -76,7 +59,7 @@ export function CalendarDecorationProvider({ children }: { children: ReactNode }
       const cloned = cloneCalendarDecoration(next)
       setDecorationState(cloned)
       setPreviewState(cloneCalendarDecoration(cloned))
-      saveCalendarDecoration(cloned, householdId)
+      return saveCalendarDecoration(cloned, householdId)
     },
     [householdId],
   )
@@ -90,7 +73,7 @@ export function CalendarDecorationProvider({ children }: { children: ReactNode }
   }, [decoration])
 
   const decorated = isCalendarDecorated(preview)
-  const hostStyle = useMemo(() => calendarDecorationHostStyle(preview), [preview])
+  const hostStyle = useMemo(() => calendarDecorationHostStyle(), [])
 
   const zoneLayer = useCallback(
     (zone: CalendarPhotoZone, strength: CalendarDecoStrength = 'card') =>
@@ -133,12 +116,4 @@ export function CalendarDecorationProvider({ children }: { children: ReactNode }
       {children}
     </CalendarDecorationContext.Provider>
   )
-}
-
-export function useCalendarDecoration(): CalendarDecorationContextValue {
-  const ctx = useContext(CalendarDecorationContext)
-  if (!ctx) {
-    throw new Error('useCalendarDecoration requires CalendarDecorationProvider')
-  }
-  return ctx
 }

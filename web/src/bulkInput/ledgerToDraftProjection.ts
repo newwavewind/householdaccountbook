@@ -7,6 +7,7 @@ import {
   ledgerMonthMultisetKey,
 } from './compareMonthDraftLedger'
 import { draftsToTransactions } from './buildFromDrafts'
+import { isBlankDraftRow } from './draftRowOrder'
 
 function initialMonthsRows(): BulkDraftRow[][] {
   return Array.from({ length: 12 }, () => [emptyDraftRow()])
@@ -82,8 +83,12 @@ export function collectConcernedYears(
 }
 
 /**
- * 장부에 줄이 하나라도 있는 동안, 연·달마다 장부 multiset과 표의 반영 가능 multiset이 다르면
+ * 장부에 줄이 하나라도 있는 동안, 연·달마다 장부 multiset과 표의 「확인된 내역」 multiset이 다르면
  * 그 달 표를 장부에서 다시 채웁니다. 장부가 완전히 비어 있으면 저장된 초안을 건드리지 않습니다.
+ *
+ * 맨 위 입력 줄(아직 확인 안 한 줄)은 비교에서 빼고 그대로 둡니다.
+ * 예전엔 일·금액을 적는 중에 장부가 바뀌면(다른 기기 변경 등) 그 달이 다시 채워지며
+ * 적던 입력 줄이 지워졌다.
  */
 export function reconcileYearsFromLedger<
   T extends {
@@ -105,11 +110,18 @@ export function reconcileYearsFromLedger<
     let monthMutated = false
 
     for (let mi = 0; mi < 12; mi++) {
+      const monthRows = nm[mi] ?? []
+      const working = monthRows[0]
+      const confirmed = monthRows.slice(1)
       const ledgerKey = ledgerMonthMultisetKey(y, mi, txs)
-      const { ok } = draftsToTransactions(y, mi, nm[mi] ?? [])
+      const { ok } = draftsToTransactions(y, mi, confirmed)
       const draftKey = multisetKeyFromTransactions(ok)
       if (ledgerKey === draftKey) continue
-      nm[mi] = ledgerMonthDraftRows(y, mi, txs)
+      const fromLedger = ledgerMonthDraftRows(y, mi, txs)
+      nm[mi] =
+        working && !isBlankDraftRow(working)
+          ? [working, ...fromLedger.slice(1)]
+          : fromLedger
       monthMutated = true
     }
 

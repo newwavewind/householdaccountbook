@@ -35,19 +35,35 @@ export function CommunityPollDialog({ open, onClose, onInsert }: Props) {
   const [allowRevote, setAllowRevote] = useState(true)
   const [allowMultiple, setAllowMultiple] = useState(false)
   const [maxSelections, setMaxSelections] = useState(2)
+  // 마감 시각을 고른 순간의 시각(지난 시각인지 비교용)
+  const [pickedAt, setPickedAt] = useState(0)
 
   if (!open) return null
 
+  // 직접 정한 마감 시각: 비었거나 읽을 수 없거나 이미 지난 시각이면 넣지 않는다
+  const customEndMs = customEnd.trim() ? Date.parse(customEnd) : Number.NaN
+  const customEndError =
+    durationMode !== 'custom'
+      ? null
+      : !customEnd.trim()
+        ? '마감 시각을 골라 주세요.'
+        : Number.isNaN(customEndMs)
+          ? '마감 시각을 읽지 못했습니다. 다시 골라 주세요.'
+          : customEndMs <= pickedAt
+            ? '마감 시각이 이미 지났습니다. 앞으로의 시각을 골라 주세요.'
+            : null
+
   const valid =
     question.trim().length > 0 &&
-    options.filter((o) => o.label.trim()).length >= 2
+    options.filter((o) => o.label.trim()).length >= 2 &&
+    !customEndError
 
   const buildSettings = (): CommunityPollSettings => {
     let endsAt: string | null = null
     if (durationMode === 'preset') {
       endsAt = endsAtFromHours(presetHours)
-    } else if (durationMode === 'custom' && customEnd.trim()) {
-      endsAt = new Date(customEnd).toISOString()
+    } else if (durationMode === 'custom' && !Number.isNaN(customEndMs)) {
+      endsAt = new Date(customEndMs).toISOString()
     }
     return {
       ...DEFAULT_POLL_SETTINGS,
@@ -77,6 +93,10 @@ export function CommunityPollDialog({ open, onClose, onInsert }: Props) {
 
   const submit = () => {
     if (!valid) return
+    if (durationMode === 'custom' && customEndMs <= Date.now()) {
+      setPickedAt(Date.now())
+      return
+    }
     const trimmed = options
       .map((o) => ({ ...o, label: o.label.trim() }))
       .filter((o) => o.label)
@@ -94,7 +114,7 @@ export function CommunityPollDialog({ open, onClose, onInsert }: Props) {
     <div
       className="fixed inset-0 z-[80] flex items-center justify-center bg-black/45 p-4"
       role="dialog"
-      aria-modal
+      aria-modal="true"
       aria-labelledby="poll-dialog-title"
     >
       <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-lg border border-border-subtle bg-surface-raised shadow-xl">
@@ -203,11 +223,19 @@ export function CommunityPollDialog({ open, onClose, onInsert }: Props) {
                 <input
                   type="datetime-local"
                   value={customEnd}
-                  onChange={(e) => setCustomEnd(e.target.value)}
+                  onChange={(e) => {
+                    setCustomEnd(e.target.value)
+                    setPickedAt(Date.now())
+                  }}
                   className="rounded border border-border-subtle px-2 py-0.5 text-xs"
                 />
               ) : null}
             </label>
+            {customEndError ? (
+              <p className="text-xs text-danger" role="alert">
+                {customEndError}
+              </p>
+            ) : null}
           </fieldset>
 
           <fieldset className="space-y-2 rounded-lg border border-border-muted p-3">

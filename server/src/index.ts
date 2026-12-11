@@ -11,6 +11,13 @@ const PORT = Number(process.env.PORT) || 4000
 const JWT_SECRET = process.env.JWT_SECRET || 'dev-insecure-secret'
 
 app.use(cors({ origin: true, credentials: true }))
+
+/** Express 4 does not catch rejected async handlers; pass the error on so the handler below answers. */
+const wrap =
+  (handler: (req: express.Request, res: express.Response) => Promise<unknown>): express.RequestHandler =>
+  (req, res, next) => {
+    handler(req, res).catch(next)
+  }
 app.use(express.json({ limit: '12mb' }))
 
 type JwtPayload = { sub: string; role: string }
@@ -179,7 +186,7 @@ async function serverYoutubeSearch(q: string): Promise<YoutubeSearchItem[]> {
   return searchInnerTube(q)
 }
 
-app.get('/api/youtube/search', async (req, res) => {
+app.get('/api/youtube/search', wrap(async (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : ''
   if (!q) return res.json([])
   try {
@@ -190,10 +197,10 @@ app.get('/api/youtube/search', async (req, res) => {
       error: e instanceof Error ? e.message : '검색 실패',
     })
   }
-})
+}))
 
 // ── Ledger (로컬에선 인증 없음 — 운영 Supabase 단계에서 RLS·키로 보호)
-app.get('/api/ledgers/:id', async (req, res) => {
+app.get('/api/ledgers/:id', wrap(async (req, res) => {
   const row = await prisma.householdLedger.findUnique({
     where: { id: req.params.id },
   })
@@ -202,9 +209,9 @@ app.get('/api/ledgers/:id', async (req, res) => {
     payload: row.payload,
     updatedAt: row.updatedAt.toISOString(),
   })
-})
+}))
 
-app.put('/api/ledgers/:id', async (req, res) => {
+app.put('/api/ledgers/:id', wrap(async (req, res) => {
   const payload = req.body?.payload
   if (payload === undefined) {
     return res.status(400).json({ error: 'payload가 필요합니다.' })
@@ -219,7 +226,7 @@ app.put('/api/ledgers/:id', async (req, res) => {
   } catch {
     res.status(400).json({ error: 'payload 형식을 저장할 수 없습니다.' })
   }
-})
+}))
 
 // ── Dev auth (로컬 전용 — 이후 Supabase Auth 로 교체)
 function profilePublicName(profile: {
@@ -229,7 +236,7 @@ function profilePublicName(profile: {
   return profile.nickname?.trim() || profile.displayName?.trim() || ''
 }
 
-app.post('/api/auth/dev', async (req, res) => {
+app.post('/api/auth/dev', wrap(async (req, res) => {
   const emailRaw = req.body?.email
   const displayNameRaw = req.body?.displayName
   const nicknameRaw = req.body?.nickname
@@ -276,9 +283,9 @@ app.post('/api/auth/dev', async (req, res) => {
       role: profile.role,
     },
   })
-})
+}))
 
-app.get('/api/me', async (req, res) => {
+app.get('/api/me', wrap(async (req, res) => {
   const auth = authRequired(req, res)
   if (!auth) return
   const profile = await prisma.profile.findUnique({
@@ -294,9 +301,9 @@ app.get('/api/me', async (req, res) => {
     avatarUrl: profile.avatarUrl ?? undefined,
     role: profile.role,
   })
-})
+}))
 
-app.patch('/api/me/nickname', async (req, res) => {
+app.patch('/api/me/nickname', wrap(async (req, res) => {
   const auth = authRequired(req, res)
   if (!auth) return
   const raw = req.body?.nickname
@@ -319,7 +326,7 @@ app.patch('/api/me/nickname', async (req, res) => {
     avatarUrl: profile.avatarUrl ?? undefined,
     role: profile.role,
   })
-})
+}))
 
 const CONCEPT_LIKE_THRESHOLD = 5
 
@@ -339,9 +346,10 @@ function postMatchesSearch(
 }
 
 // ── Posts
-app.get('/api/posts', async (req, res) => {
+app.get('/api/posts', wrap(async (req, res) => {
   const auth = authOptional(req)
-  const includeHidden = req.query.includeHidden === '1'
+  // Only admins may list hidden posts; others fall back to their own hidden posts via canSeePost.
+  const includeHidden = req.query.includeHidden === '1' && auth?.role === 'admin'
   const tab = String(req.query.tab ?? 'all')
   const search = String(req.query.search ?? '')
   const searchScope = String(req.query.searchScope ?? 'both')
@@ -379,17 +387,17 @@ app.get('/api/posts', async (req, res) => {
   }))
 
   res.json({ items, total })
-})
+}))
 
-app.get('/api/posts/:id', async (req, res) => {
+app.get('/api/posts/:id', wrap(async (req, res) => {
   const auth = authOptional(req)
   const p = await prisma.post.findUnique({ where: { id: req.params.id } })
   if (!p) return res.status(404).json({ error: '글을 찾을 수 없습니다.' })
   if (!canSeePost(p, auth)) return res.status(404).json({ error: '글을 찾을 수 없습니다.' })
   res.json(serializePost(p))
-})
+}))
 
-app.post('/api/posts', async (req, res) => {
+app.post('/api/posts', wrap(async (req, res) => {
   const auth = authRequired(req, res)
   if (!auth) return
   const title = req.body?.title
@@ -413,9 +421,9 @@ app.post('/api/posts', async (req, res) => {
     },
   })
   res.status(201).json(serializePost(row))
-})
+}))
 
-app.patch('/api/posts/:id', async (req, res) => {
+app.patch('/api/posts/:id', wrap(async (req, res) => {
   const auth = authRequired(req, res)
   if (!auth) return
   const existing = await prisma.post.findUnique({ where: { id: req.params.id } })
@@ -435,9 +443,9 @@ app.patch('/api/posts/:id', async (req, res) => {
     data: { title: title.trim(), body: bodyText },
   })
   res.status(204).send()
-})
+}))
 
-app.delete('/api/posts/:id', async (req, res) => {
+app.delete('/api/posts/:id', wrap(async (req, res) => {
   const auth = authRequired(req, res)
   if (!auth) return
   const existing = await prisma.post.findUnique({ where: { id: req.params.id } })
@@ -448,9 +456,9 @@ app.delete('/api/posts/:id', async (req, res) => {
   }
   await prisma.post.delete({ where: { id: req.params.id } })
   res.status(204).send()
-})
+}))
 
-app.patch('/api/posts/:id/hidden', async (req, res) => {
+app.patch('/api/posts/:id/hidden', wrap(async (req, res) => {
   const auth = authRequired(req, res)
   if (!auth) return
   if (auth.role !== 'admin') {
@@ -467,9 +475,9 @@ app.patch('/api/posts/:id/hidden', async (req, res) => {
     data: { hidden },
   })
   res.status(204).send()
-})
+}))
 
-app.patch('/api/posts/:id/notice', async (req, res) => {
+app.patch('/api/posts/:id/notice', wrap(async (req, res) => {
   const auth = authRequired(req, res)
   if (!auth) return
   if (auth.role !== 'admin') {
@@ -486,8 +494,17 @@ app.patch('/api/posts/:id/notice', async (req, res) => {
     data: { isNotice },
   })
   res.status(204).send()
+}))
+
+// Express 4 does not catch rejected async handlers; answer instead of leaving the request hanging.
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  void _next
+  console.error('[api] error', error instanceof Error ? `${error.name}: ${error.message}` : String(error))
+  if (!res.headersSent) res.status(500).json({ error: '서버에서 오류가 났습니다. 잠시 뒤 다시 시도해 주세요.' })
 })
 
-app.listen(PORT, () => {
-  console.log(`[api] http://localhost:${PORT}`)
+// Development server with a dev sign-in that can grant admin: keep it off the network.
+const HOST = process.env.HOST || '127.0.0.1'
+app.listen(PORT, HOST, () => {
+  console.log(`[api] http://${HOST === '127.0.0.1' ? 'localhost' : HOST}:${PORT}`)
 })

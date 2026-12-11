@@ -35,7 +35,7 @@ function loadGsiScript(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve()
   if (window.google?.accounts?.id) return Promise.resolve()
   if (gsiLoadPromise) return gsiLoadPromise
-  gsiLoadPromise = new Promise((resolve, reject) => {
+  const p = new Promise<void>((resolve, reject) => {
     const hit = document.querySelector('script[data-app-google-gsi]')
     if (hit) {
       hit.addEventListener('load', () => resolve(), { once: true })
@@ -49,8 +49,14 @@ function loadGsiScript(): Promise<void> {
     s.onload = () => resolve()
     s.onerror = () => reject(new Error('Google 로그인 스크립트를 불러오지 못했습니다.'))
     document.head.appendChild(s)
+  }).catch((e: unknown) => {
+    // 한 번 실패한 약속을 계속 돌려주면 네트워크가 돌아와도 다시 시도하지 못한다
+    gsiLoadPromise = null
+    document.querySelector('script[data-app-google-gsi]')?.remove()
+    throw e
   })
-  return gsiLoadPromise
+  gsiLoadPromise = p
+  return p
 }
 
 /** Google Identity Services 팝업 버튼 → Supabase `signInWithIdToken` (OAuth 리디렉션·PKCE 없음) */

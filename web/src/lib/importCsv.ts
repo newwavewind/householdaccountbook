@@ -136,7 +136,8 @@ function parseAmount(raw: string): number | null {
   const s = raw.replace(/[₩원\s]/g, '').replace(/,/g, '').trim()
   if (!s) return null
   const n = Number(s)
-  return Number.isFinite(n) && n >= 0 ? n : null
+  // 0원 줄은 장부에 의미가 없고, 앱 다른 곳(입력 창·PC입력)도 1원 이상만 받음
+  return Number.isFinite(n) && n > 0 ? n : null
 }
 
 function parseType(raw: string): TransactionType | null {
@@ -148,15 +149,17 @@ function parseType(raw: string): TransactionType | null {
 
 function parseDateIso(raw: string): string | null {
   const t = raw.trim()
-  const m = t.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/)
-  if (m) {
-    const y = m[1]!
-    const mo = String(Number(m[2])).padStart(2, '0')
-    const d = String(Number(m[3])).padStart(2, '0')
-    return `${y}-${mo}-${d}`
+  const m = t.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})\.?$/)
+  if (!m) return null
+  const y = Number(m[1])
+  const mo = Number(m[2])
+  const d = Number(m[3])
+  // 2월 30일처럼 달력에 없는 날은 거름 (예전엔 그대로 받아 어느 달에도 안 보이는 거래가 생김)
+  const dt = new Date(y, mo - 1, d)
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) {
+    return null
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t
-  return null
+  return `${m[1]}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
 function parsePaymentMethod(raw: string): PaymentMethod | undefined {
@@ -179,7 +182,9 @@ export type CsvImportResult =
  * - 선택: 카테고리, 메모, 결제, 카드사
  */
 export function parseLedgerCsv(text: string): CsvImportResult {
-  const lines = text.split(/\r?\n/).filter((line) => line.trim() !== '')
+  // 엑셀이 「CSV UTF-8」로 저장하면 맨 앞에 BOM 이 붙어 첫 열 이름(날짜)을 못 알아봄
+  const body = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text
+  const lines = body.split(/\r?\n/).filter((line) => line.trim() !== '')
   if (lines.length < 2) {
     return { ok: false, message: '데이터가 없습니다. 헤더 다음 줄부터 입력해 주세요.' }
   }

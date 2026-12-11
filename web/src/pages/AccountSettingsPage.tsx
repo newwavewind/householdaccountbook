@@ -6,19 +6,14 @@ import { SettingsSectionHeader } from '../components/settings/SettingsSectionHea
 import { useCommunityAuth } from '../community/CommunityAuthContext'
 import { communityBackendMode } from '../lib/communityBackend'
 import { gradeLabel } from '../community/communityGrades'
+import { sanitizeReturnPath } from '../lib/appUrls'
 
 export default function AccountSettingsPage() {
   const auth = useCommunityAuth()
   const nav = useNavigate()
   const loc = useLocation()
   const mode = communityBackendMode()
-  const returnTo =
-    typeof loc.state === 'object' &&
-    loc.state !== null &&
-    'from' in loc.state &&
-    typeof (loc.state as { from?: string }).from === 'string'
-      ? (loc.state as { from: string }).from
-      : null
+  const returnTo = sanitizeReturnPath((loc.state as { from?: unknown } | null | undefined)?.from)
 
   const handleSaved = () => {
     if (auth.needsNicknameSetup) {
@@ -39,9 +34,14 @@ export default function AccountSettingsPage() {
         <Card className="space-y-4 border border-border-muted bg-surface-raised p-6 md:p-8">
           <p className="text-sm leading-relaxed text-text-soft">
             Google로 <strong className="text-text-primary">익명 로그인</strong>한 뒤 닉네임을 정하면
-            커뮤니티에 글과 댓글을 남길 수 있습니다. 실명은 공개되지 않습니다.
+            커뮤니티에 글과 댓글을 남길 수 있습니다. 가계부·다이어리도 클라우드에 저장됩니다. 실명은
+            공개되지 않습니다.
           </p>
-          <Button type="button" variant="primary" onClick={() => nav('/auth/setup')}>
+          <Button
+            type="button"
+            variant="primary"
+            onClick={() => nav('/auth/setup', { state: { from: returnTo ?? '/settings/account' } })}
+          >
             로그인 · 가입
           </Button>
         </Card>

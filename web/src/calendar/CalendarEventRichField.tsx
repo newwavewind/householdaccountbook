@@ -28,11 +28,11 @@ import {
 } from './calendarHtmlSanitize'
 import type { CalendarEventInkId } from './calendarEventInk'
 import type { StickyTint } from './calendarStickyNotesStorage'
-import { useCalendarDecoration } from './CalendarDecorationContext'
+import { useCalendarDecoration } from './calendarDecorationContextObject'
 import { CalendarDetailDecoBand } from './CalendarDecoOverlay'
 import { STICKY_THEMES, stickyTintDetailEventChrome } from './stickyNoteTheme'
 import { uploadCalendarImage } from './uploadCalendarImage'
-import { useMemoDefaults } from '../memo/MemoDefaultsContext'
+import { useMemoDefaults } from '../memo/memoDefaultsContextObject'
 import {
   applyMemoTypingDefaults,
   isMemoEditorEmpty,
@@ -51,7 +51,7 @@ function deriveContent(html: string | undefined, plain: string): string {
 }
 
 /** 부드러운 형광펜 느낌(원색 금지) — 사용자 지정 기본 5색 */
-export const HIGHLIGHT_PALETTE = [
+const HIGHLIGHT_PALETTE = [
   { hex: '#ffc9cf', label: '빨강' },
   { hex: '#f8c8eb', label: '핑크' },
   { hex: '#c5edd2', label: '초록' },
@@ -184,8 +184,9 @@ export function CalendarEventRichField({
     ],
     content: deriveContent(html, plain),
     onCreate: ({ editor: ed }) => {
+      // 만들 때 focus() 로 글꼴을 넣으면 빈 날을 고를 때마다 화면이 편집 칸으로 튐.
+      // 기본 글꼴은 처음 눌러 입력을 시작할 때(onFocus) 넣음.
       if (isMemoEditorEmpty(ed)) {
-        applyMemoTypingDefaults(ed, memoDefaults)
         setFontSel(memoDefaults.fontFamily)
         setFontSizeSel(memoDefaults.fontSize)
       }
@@ -220,10 +221,21 @@ export function CalendarEventRichField({
 
   useEffect(() => {
     if (!editor) return
-    const bump = () => setToolbarTick((t) => t + 1)
+    const bump = () => {
+      setToolbarTick((t) => t + 1)
+    }
+    // 바깥에서 내용이 바뀌면(setContent) 도구 막대 글꼴 표시도 맞춤
+    const syncFontFromContent = ({ transaction }: { transaction: { getMeta: (k: string) => unknown; docChanged: boolean } }) => {
+      if (!transaction.docChanged || transaction.getMeta('calendarExternalContent') !== true) return
+      const style = editor.getAttributes('textStyle')
+      setFontSel((style.fontFamily as string) ?? '')
+      setFontSizeSel((style.fontSize as string) ?? '')
+    }
+    editor.on('transaction', syncFontFromContent)
     editor.on('selectionUpdate', bump)
     editor.on('transaction', bump)
     return () => {
+      editor.off('transaction', syncFontFromContent)
       editor.off('selectionUpdate', bump)
       editor.off('transaction', bump)
     }
@@ -231,24 +243,36 @@ export function CalendarEventRichField({
 
   useEffect(() => {
     if (!editor) return
+    // 입력 중이면 바깥 값으로 덮지 않음(저장 직후 늦게 돌아온 값이 방금 친 글자를 지우거나 커서를 옮기지 않게)
+    if (editor.isFocused) return
     const next = deriveContent(html, plain)
     const cur = editor.getHTML()
     if (next !== cur && next.replace(/\s/g, '') !== cur.replace(/\s/g, '')) {
-      editor.commands.setContent(next, { emitUpdate: false })
+      editor
+        .chain()
+        .setMeta('calendarExternalContent', true)
+        .setContent(next, { emitUpdate: false })
+        .run()
     }
-    const style = editor.getAttributes('textStyle')
-    setFontSel((style.fontFamily as string) ?? '')
-    setFontSizeSel((style.fontSize as string) ?? '')
   }, [editor, html, plain])
 
-  useEffect(() => {
-    if (!editor) return
+  // 설정에서 기본 글꼴·크기를 바꾸면 도구 막대 표시를 맞춤 (렌더 중 맞춤)
+  const [defaultsSeen, setDefaultsSeen] = useState(memoDefaults)
+  if (
+    defaultsSeen.fontFamily !== memoDefaults.fontFamily ||
+    defaultsSeen.fontSize !== memoDefaults.fontSize
+  ) {
+    setDefaultsSeen(memoDefaults)
     setFontSel(memoDefaults.fontFamily)
     setFontSizeSel(memoDefaults.fontSize)
+  }
+
+  useEffect(() => {
+    if (!editor || !editor.isFocused) return
     if (isMemoEditorEmpty(editor)) {
       applyMemoTypingDefaults(editor, memoDefaults)
     }
-  }, [editor, memoDefaults.fontFamily, memoDefaults.fontSize])
+  }, [editor, memoDefaults])
 
   const { zonePhotoActive } = useCalendarDecoration()
   const calendarDecorated = zonePhotoActive('detail')
