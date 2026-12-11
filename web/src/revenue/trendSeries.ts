@@ -17,7 +17,8 @@ export interface TrendOptions {
   /** "all" or an app identity key from {@link trendAppChoices}. */
   app: string;
 }
-export interface TrendPeriod { key: string; start: string; end: string; short: string; long: string }
+/** short: axis label · tiny: axis label on a narrow screen · long: full name for the detail panel. */
+export interface TrendPeriod { key: string; start: string; end: string; short: string; tiny: string; long: string }
 /** known: complete · partial: known subtotal only · none: no report · overlap: report periods overlap, not summed. */
 export type TrendCellState = "known" | "partial" | "none" | "overlap";
 export interface TrendCell { state: TrendCellState; value: number; settled: number; estimate: number }
@@ -77,7 +78,7 @@ export function trendPeriods(unit: TrendUnit, range: TrendRange, today: string, 
     return Array.from({ length: count }, (_, index) => {
       const date = addDays(today, index - count + 1);
       const { month, day } = dayParts(date);
-      return { key: date, start: date, end: date, short: `${month}.${day}`, long: `${longDate(date)} (${WEEKDAYS[utc(date).getUTCDay()]})` };
+      return { key: date, start: date, end: date, short: `${month}.${day}`, tiny: day === 1 ? `${month}.1` : String(day), long: `${longDate(date)} (${WEEKDAYS[utc(date).getUTCDay()]})` };
     });
   }
   if (unit === "week") {
@@ -89,7 +90,7 @@ export function trendPeriods(unit: TrendUnit, range: TrendRange, today: string, 
       const end = fullEnd < today ? fullEnd : today;
       const { month, day } = dayParts(start);
       const sameYear = start.slice(0, 4) === end.slice(0, 4);
-      return { key: start, start, end, short: `${month}.${day}~`,
+      return { key: start, start, end, short: `${month}.${day}~`, tiny: `${month}.${day}`,
         long: `${longDate(start)} ~ ${longDate(end, !sameYear)}${end < fullEnd ? " (오늘까지)" : ""}` };
     });
   }
@@ -101,6 +102,7 @@ export function trendPeriods(unit: TrendUnit, range: TrendRange, today: string, 
       const year = Number(month.slice(0, 4)), monthNumber = Number(month.slice(5));
       return { key: month, start: `${month}-01`, end: month === currentMonth ? today : monthEnd(month),
         short: index === 0 || monthNumber === 1 ? `${String(year).slice(2)}년 ${monthNumber}월` : `${monthNumber}월`,
+        tiny: index === 0 || monthNumber === 1 ? `${String(year).slice(2)}.${monthNumber}` : String(monthNumber),
         long: `${year}년 ${monthNumber}월${month === currentMonth ? " (오늘까지)" : ""}` };
     });
   }
@@ -109,7 +111,7 @@ export function trendPeriods(unit: TrendUnit, range: TrendRange, today: string, 
   return Array.from({ length: currentYear - firstYear + 1 }, (_, index) => {
     const year = firstYear + index;
     return { key: String(year), start: `${year}-01-01`, end: year === currentYear ? today : `${year}-12-31`,
-      short: `${year}년`, long: `${year}년${year === currentYear ? " (오늘까지)" : ""}` };
+      short: `${year}년`, tiny: `${String(year).slice(2)}년`, long: `${year}년${year === currentYear ? " (오늘까지)" : ""}` };
   });
 }
 
@@ -276,11 +278,13 @@ function storeCell(ctx: Context, store: Platform, period: TrendPeriod, unit: Tre
   return overlap ? { ...NONE, state: "overlap" } : combineCells(incomes.map((item) => item.cell));
 }
 
-export function buildTrendSeries(data: RevenueData, options: TrendOptions, today: string): TrendSeries {
+/** Filtered rows, expected stores and report-collection evidence shared by every chart form. */
+function trendContext(data: RevenueData, options: TrendOptions, today: string) {
   const filtered = options.app !== "all";
   const rows = filtered ? data.rows.filter((row) => trendAppKey(data, row) === options.app) : data.rows;
   const selectedStores = options.platform === "all" ? STORES : [options.platform];
   const firstMonth: Partial<Record<Platform, string>> = {};
+  const dataMonths: Partial<Record<Platform, string[]>> = {};
   for (const store of selectedStores) {
     const months = options.metric === "downloads"
       ? store === "apple"
@@ -288,9 +292,9 @@ export function buildTrendSeries(data: RevenueData, options: TrendOptions, today
         : (data.installReports ?? []).filter((report) => !filtered ||
             trendAppKey(data, { appId: report.appId, appName: report.appId.replace(/^google:/, ""), platform: "google" }) === options.app)
           .map((report) => report.period)
-      : rows.filter((row) => row.platform === store).map((row) => row.period);
-    const first = months.sort()[0];
-    if (first) firstMonth[store] = first;
+      : rows.filter((row) => row.platform === store).flatMap((row) => [row.period, row.date.slice(0, 7)]);
+    const unique = [...new Set(months)].sort();
+    if (unique[0]) { firstMonth[store] = unique[0]; dataMonths[store] = unique; }
   }
   const stores = selectedStores.filter((store) => firstMonth[store]);
   const earliest = stores.map((store) => firstMonth[store]!).sort()[0];
@@ -309,6 +313,12 @@ export function buildTrendSeries(data: RevenueData, options: TrendOptions, today
   const fullByMonth = indexByMonth(data.rows);
   const ctx: Context = { data, options, today, rows, filtered, byMonth: filtered ? indexByMonth(rows) : fullByMonth,
     fullByMonth, appleDays, googleLatest, firstMonth };
+  const months = [...new Set(stores.flatMap((store) => dataMonths[store] ?? []))].filter((month) => month <= today.slice(0, 7)).sort();
+  return { ctx, stores, earliest, months };
+}
+
+export function buildTrendSeries(data: RevenueData, options: TrendOptions, today: string): TrendSeries {
+  const { ctx, stores, earliest } = trendContext(data, options, today);
   const points = trendPeriods(options.unit, options.range, today, earliest).map((period) => {
     const cells: Partial<Record<Platform, TrendCell>> = {};
     for (const store of stores) {
@@ -319,6 +329,83 @@ export function buildTrendSeries(data: RevenueData, options: TrendOptions, today
   });
   return { points, stores, hasBasis: options.metric === "income",
     empty: !points.some((point) => point.total && (point.total.state === "known" || point.total.state === "partial")) };
+}
+
+export type CompareOptions = Pick<TrendOptions, "metric" | "platform" | "app">;
+export interface ComparePoint { value: number; state: "known" | "partial" }
+export interface CompareLine {
+  month: string;
+  label: string;
+  /** Day 1..N of the month, cut at today for the current month; undefined = no report. */
+  days: (TrendCell | undefined)[];
+  /** Plotted values per day: daily or cumulative; null breaks the line. */
+  values: (ComparePoint | null)[];
+  total?: TrendCell;
+  /** Sum through the same day number as the month in progress, for a fair comparison. */
+  sameDays?: TrendCell;
+  inProgress: boolean;
+}
+
+/** Months that have any report for the chosen metric, store and app. */
+export function trendCompareMonths(data: RevenueData, options: CompareOptions, today: string) {
+  const { ctx, stores, months } = trendContext(data, { ...options, unit: "day", range: "30d" }, today);
+  if (options.metric === "downloads") return months;
+  // The comparison is drawn day by day, so only dated reports count; a monthly or fiscal report alone has no daily line.
+  const dated = new Set(ctx.rows.filter((row) => stores.includes(row.platform) && (isDailySale(row) ||
+    (options.metric === "income" && reportSource(row) === "google-earnings" && row.basis === "settled")))
+    .map((row) => row.date.slice(0, 7)));
+  return months.filter((month) => dated.has(month));
+}
+
+/**
+ * Running total that never treats a missing day as zero: the line breaks on a
+ * missing day, and every later point is a known lower bound (partial).
+ */
+export function accumulate(cells: (TrendCell | undefined)[], cumulative: boolean): (ComparePoint | null)[] {
+  let running = 0, partial = false;
+  return cells.map((cell) => {
+    if (!cell || (cell.state !== "known" && cell.state !== "partial")) { partial = true; return null; }
+    if (!cumulative) return { value: cell.value, state: cell.state };
+    running += cell.value;
+    if (cell.state === "partial") partial = true;
+    return { value: running, state: partial ? "partial" : "known" };
+  });
+}
+
+export function buildMonthComparison(data: RevenueData, options: CompareOptions, months: string[], today: string, cumulative: boolean) {
+  const { ctx, stores } = trendContext(data, { ...options, unit: "day", range: "30d" }, today);
+  const currentMonth = today.slice(0, 7);
+  const inProgressDay = months.includes(currentMonth) ? Number(today.slice(8)) : null;
+  const lines: CompareLine[] = [...months].sort().filter((month) => month <= currentMonth).map((month) => {
+    const last = month === currentMonth ? today : monthEnd(month);
+    const days = datesBetween(`${month}-01`, last).map((date) => {
+      const period = { key: date, start: date, end: date, short: "", tiny: "", long: "" };
+      return combineCells(stores.map((store) => storeCell(ctx, store, period, "day")));
+    });
+    return {
+      month, label: `${Number(month.slice(5))}월`, days, values: accumulate(days, cumulative),
+      total: combineCells(days.length ? days.map((day) => day ?? NONE) : []),
+      sameDays: inProgressDay && month !== currentMonth ? combineCells(days.slice(0, inProgressDay).map((day) => day ?? NONE)) : undefined,
+      inProgress: month === currentMonth,
+    };
+  });
+  // Label years only when the comparison spans more than one year.
+  if (new Set(lines.map((line) => line.month.slice(0, 4))).size > 1)
+    for (const line of lines) line.label = `${line.month.slice(2, 4)}년 ${Number(line.month.slice(5))}월`;
+  return { lines, maxDays: Math.max(0, ...lines.map((line) => Number(monthEnd(line.month).slice(8)))), inProgressDay };
+}
+
+/**
+ * Which axis labels to print. Up to 12 slots every label is shown; beyond that
+ * labels are skipped at a fixed step, but the first, last and selected slots
+ * always show and a regular label never crowds one of them.
+ */
+export function visibleLabels(count: number, selected: number, showAllUpTo = 12) {
+  if (count <= showAllUpTo) return Array.from({ length: count }, () => true);
+  const step = Math.ceil(count / 7);
+  const required = new Set([0, count - 1, selected].filter((index) => index >= 0 && index < count));
+  return Array.from({ length: count }, (_, index) => required.has(index) ||
+    (index % step === 0 && ![...required].some((other) => other !== index && Math.abs(other - index) < Math.ceil(step / 2))));
 }
 
 export interface TrendScale { min: number; max: number; ticks: number[] }

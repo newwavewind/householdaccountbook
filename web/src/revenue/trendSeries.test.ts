@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { emptyData, summarize } from "./model";
 import {
-  addDays, buildTrendSeries, combineCells, kstToday, niceScale, shortAmount, trendAppChoices,
+  accumulate, addDays, buildMonthComparison, buildTrendSeries, trendCompareMonths, visibleLabels, combineCells, kstToday, niceScale, shortAmount, trendAppChoices,
   trendPeriods, weekStart, type TrendOptions,
 } from "./trendSeries";
 import type { RevenueData, RevenueRow } from "./types";
@@ -170,5 +170,62 @@ describe("axis", () => {
     expect(shortAmount(12_340_000)).toBe("1234만");
     expect(shortAmount(120_000_000)).toBe("1.2억");
     expect(shortAmount(-25000)).toBe("−2.5만");
+  });
+});
+
+describe("month comparison", () => {
+  const allImports = (month: string, days: number) => Array.from({ length: days }, (_, index) =>
+    ({ key: `apple-sales:${month}-${String(index + 1).padStart(2, "0")}`, name: "", importedAt: "", rows: 1 }));
+  it("accumulates without treating a missing day as zero", () => {
+    const known = (value: number) => ({ state: "known" as const, value, settled: 0, estimate: value });
+    const none = { state: "none" as const, value: 0, settled: 0, estimate: 0 };
+    expect(accumulate([known(1), known(2), none, known(4)], true)).toEqual([
+      { value: 1, state: "known" }, { value: 3, state: "known" }, null, { value: 7, state: "partial" }]);
+    expect(accumulate([known(1), undefined, known(4)], false)).toEqual([{ value: 1, state: "known" }, null, { value: 4, state: "known" }]);
+  });
+  it("keeps each month's own length, stops the current month at today, and labels years only when needed", () => {
+    const rows = [apple("2026-02-28", 1000), apple("2026-03-31", 2000), apple("2026-12-05", 500)];
+    const data = withRows(rows, { imports: [...allImports("2026-02", 28), ...allImports("2026-03", 31), ...allImports("2026-12", 11)] });
+    const result = buildMonthComparison(data, { metric: "gross", platform: "apple", app: "all" }, ["2026-03", "2026-02", "2026-12"], "2026-12-11", true);
+    expect(result.lines.map((line) => [line.month, line.days.length, line.label])).toEqual([
+      ["2026-02", 28, "2월"], ["2026-03", 31, "3월"], ["2026-12", 11, "12월"]]);
+    expect(result.maxDays).toBe(31);
+    expect(result.inProgressDay).toBe(11);
+    expect(result.lines[0].values.at(-1)).toEqual({ value: 1000, state: "known" });
+    expect(result.lines[1].total).toMatchObject({ state: "known", value: 2000 });
+    expect(result.lines[1].sameDays).toMatchObject({ state: "known", value: 0 });
+    expect(result.lines[2].values[4]).toEqual({ value: 500, state: "known" });
+    const crossYear = buildMonthComparison(withRows([apple("2027-01-02", 100), apple("2026-12-02", 100)]),
+      { metric: "gross", platform: "apple", app: "all" }, ["2026-12", "2027-01"], "2027-01-05", false);
+    expect(crossYear.lines.map((line) => line.label)).toEqual(["26년 12월", "27년 1월"]);
+  });
+  it("breaks the line on a day without a report", () => {
+    const data = withRows([apple("2026-11-01", 100), apple("2026-11-03", 300)],
+      { imports: allImports("2026-11", 30).filter((entry) => entry.key !== "apple-sales:2026-11-02") });
+    const [line] = buildMonthComparison(data, { metric: "gross", platform: "apple", app: "all" }, ["2026-11"], "2026-12-11", true).lines;
+    expect(line.values.slice(0, 4)).toEqual([{ value: 100, state: "known" }, null, { value: 400, state: "partial" }, { value: 400, state: "partial" }]);
+    expect(line.total).toMatchObject({ state: "partial", value: 400 });
+  });
+  it("lists months that have reports", () => {
+    const data = withRows([apple("2026-09-01", 1), apple("2026-11-01", 1)]);
+    expect(trendCompareMonths(data, { metric: "gross", platform: "all", app: "all" }, "2026-12-11")).toEqual(["2026-09", "2026-11"]);
+  });
+});
+
+describe("axis labels", () => {
+  it("shows every label for twelve slots or fewer", () => {
+    expect(visibleLabels(12, 3).every(Boolean)).toBe(true);
+    expect(visibleLabels(24, 3, 24).every(Boolean)).toBe(true);
+  });
+  it("always shows the first, last and selected slot when skipping", () => {
+    const shown = visibleLabels(90, 47);
+    expect(shown[0] && shown[89] && shown[47]).toBe(true);
+    expect(shown.filter(Boolean).length).toBeLessThan(15);
+    expect(shown[46] || shown[48]).toBe(false);
+  });
+  it("gives months a short form for narrow screens", () => {
+    const months = trendPeriods("month", "12m", "2026-12-11");
+    expect(months.map((month) => month.tiny)).toEqual(["26.1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"]);
+    expect(months.every((month) => month.short)).toBe(true);
   });
 });
