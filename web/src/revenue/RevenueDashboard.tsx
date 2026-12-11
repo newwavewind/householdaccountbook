@@ -1,8 +1,9 @@
-import { Fragment, useState } from "react";
+import { Fragment, useMemo, useState } from "react";
 import { currentMonth, money, monthLabel, platformName } from "./model";
 import { summarizePeriodCoverage, summarizeRangeCoverage } from "./completeness";
 import { summarizeRevenueIncome, summarizeRevenueIncomeRange } from "./revenueIncome";
 import { getStoreIncomeStatus } from "./incomeStatus";
+import { estimateBands } from "./estimateBand";
 import type { Basis, RevenueData } from "./types";
 
 const cash = (value: number) => `₩${money(value)}`;
@@ -28,6 +29,7 @@ export function RevenueDashboard({ data, busy, onMonth, onPayouts, onReports, re
   });
   const issueMonths = incomeRange.months.filter(period => (incomeStatuses.get(period.month) || []).some(status => status.actionRequired));
   const latestWaiting = waitingMonths[0];
+  const { bands: estimateRanges, gaps: estimateGaps } = useMemo(() => estimateBands(data), [data]);
   const allMonths = [...new Set([currentMonth(), ...months, ...received.map(p => p.receivedDate.slice(0, 7))])].sort().reverse();
   const periods = allMonths.map(month => summarizePeriodCoverage(data, month));
   const detailMonth = expandedMonth === undefined
@@ -48,6 +50,14 @@ export function RevenueDashboard({ data, busy, onMonth, onPayouts, onReports, re
           <span className="rd-income-badge">{incomeRange.hasEstimates ? "예상 포함" : "확정 보고서"}</span>
           <span>{incomeRange.hasOverlappingPeriods ? "회계월과 달력월이 겹쳐 누적 합산을 보류했어요." : incomeRange.total === null ? waitingMonths.length && !issueMonths.length ? "정산 전인 Google Play 수익은 다음 달 보고서를 가져오면 더해져요." : "아직 수익을 확인하지 못한 스토어 금액은 이 소계에서 제외했어요." : "확정 보고서가 들어오면 예상 금액을 자동으로 대체해요."}</span>
         </div>}
+        {estimateRanges.length > 0 && <ul className="rd-estimate-range" aria-label="확정 전 예상 구간">
+          {estimateRanges.map(band => <li key={`${band.platform}-${band.month}`}>
+            <span>{monthLabel(band.month)} {platformName[band.platform]} 예상</span>
+            <strong>{cash(band.low)} ~ {cash(band.high)}</strong>
+            <small>예상 {cash(band.estimate)} · 지난 {band.samples}개월 예상과 확정 차이 기준</small>
+          </li>)}
+        </ul>}
+        {estimateGaps.length > 0 && <p className="rd-estimate-gap">{estimateGaps.map(gap => `${monthLabel(gap.month)} ${platformName[gap.platform]}`).join(" · ")} 예상은 비교할 확정 월이 부족해 구간을 계산하지 못했어요.</p>}
         <div className="rd-hero-foot"><span>실제 입금액은 별도로 확인하세요.</span><button onClick={onReports}>수집 현황 ↗</button></div>
       </div>
       <div className="rd-mini-chart" aria-label="최근 월별 판매액 흐름">

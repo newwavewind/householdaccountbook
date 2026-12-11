@@ -189,12 +189,17 @@ export async function parseReport(doc: StoreDocument): Promise<RevenueRow[]> {
         const packageId = get("Package ID", "Product ID") || "__account_adjustments__";
         const title = (get("Product Title") ||
           (packageId === "__account_adjustments__" ? "계정 조정" : packageId)).replace(/\s+/g, " ").trim();
+        const merchantCurrency = get("Merchant Currency").trim().toUpperCase();
+        const buyerCurrency = get("Buyer Currency").trim().toUpperCase();
+        const storeRate = Number(get("Currency Conversion Rate"));
         row = {
           ...base,
           date,
           period: documentPeriod || date.slice(0, 7),
           appId: `google:${packageId}`,
           appName: title,
+          ...(buyerCurrency && buyerCurrency !== merchantCurrency && Number.isFinite(storeRate) && storeRate > 0
+            ? { storeRate: { currency: buyerCurrency, rate: storeRate } } : {}),
           transactionReference: /^GPA\.[0-9.\-]+$/.test(get("Description")) ? get("Description") : undefined,
           productId: get("SKU ID", "SKU"),
           productName: get("Product Title"),

@@ -42,8 +42,29 @@ export function validDate(value: string): boolean {
     Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
   );
 }
+const storeRateCache = new WeakMap<RevenueRow[], Map<string, number>>();
+/** Average of the store's own rates per month and buyer currency, from settlement lines. */
+function storeRatesByMonth(rows: RevenueRow[]): Map<string, number> {
+  const cached = storeRateCache.get(rows);
+  if (cached) return cached;
+  const sums = new Map<string, { total: number; count: number }>();
+  for (const row of rows) {
+    const store = row.storeRate;
+    if (!store || row.basis !== "settled" || !Number.isFinite(store.rate) || store.rate <= 0) continue;
+    const key = `${row.period}:${store.currency}`;
+    const entry = sums.get(key) ?? { total: 0, count: 0 };
+    entry.total += store.rate;
+    entry.count += 1;
+    sums.set(key, entry);
+  }
+  const averages = new Map([...sums].map(([key, { total, count }]) => [key, total / count]));
+  storeRateCache.set(rows, averages);
+  return averages;
+}
+/** Prefer the rate the store actually applied; the month-end reference is only the fallback. */
 export function rateFor(data: RevenueData, currency: string, month: string) {
-  return currency === "KRW" ? 1 : data.rates[`${month}:${currency}`]?.value;
+  if (currency === "KRW") return 1;
+  return storeRatesByMonth(data.rows).get(`${month}:${currency}`) ?? data.rates[`${month}:${currency}`]?.value;
 }
 /** Preserve unknown provider values while identifying the native amounts used by accounting. */
 function nativeAmounts(row: RevenueRow) {
