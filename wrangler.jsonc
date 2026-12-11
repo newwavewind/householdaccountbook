@@ -12,8 +12,9 @@
   "alias": { "iconv-lite": "./node_modules/iconv-lite-workers/lib/index.js" },
   "preview_urls": false,
   // 빌드는 Vercel 과 같다(vercel.json build.env 네 개 포함). VITE_SUPABASE_URL·VITE_SUPABASE_ANON_KEY 는 빌드 환경변수로 준다.
+  // 12-11: 12-09 배포가 Supabase 공개 값 없이 빌드돼 로그인·장부·커뮤니티가 끊겼다. 값이 없으면 빌드를 멈춘다.
   "build": {
-    "command": "npm run build:revenue --prefix server && VITE_BASE_PATH=/ VITE_LEDGER_BACKEND=supabase VITE_COMMUNITY_BACKEND=supabase VITE_REVENUE_CLOUD=true npm run build --prefix web"
+    "command": "test -n \"$VITE_SUPABASE_URL\" -a -n \"$VITE_SUPABASE_ANON_KEY\" || { echo 'VITE_SUPABASE_URL·ANON_KEY 없음: docs/CUTOVER_CF.md 3-1 대로 ~/householdaccountbook/web/.env.local 에서 export 한 뒤 배포'; exit 1; } && npm run build:revenue --prefix server && VITE_BASE_PATH=/ VITE_LEDGER_BACKEND=supabase VITE_COMMUNITY_BACKEND=supabase VITE_REVENUE_CLOUD=true npm run build --prefix web"
   },
   "assets": {
     "directory": "web/dist",
